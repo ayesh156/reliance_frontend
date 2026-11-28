@@ -61,7 +61,12 @@ import {
   MoreVertical,
   Trash2,
   AlertCircle,
+  FileText,
 } from 'lucide-react';
+import {
+  generateWashReadyDispatchPdf,
+  type WashReadyDispatchRow,
+} from '../utils/reportPdf';
 import { SearchableSelect, type SearchableSelectOption } from '../components/ui/searchable-select';
 import { DateRangePicker, type DateRange } from '../components/ui/date-range-picker';
 import { TablePagination } from '../components/common/TablePagination';
@@ -104,6 +109,7 @@ interface LineBatchItem {
   notes?: string | null;
   productionDate: string;
   createdAt: string;
+  updatedAt?: string;
   targetProducts?: any;
   product: {
     id: number;
@@ -431,6 +437,121 @@ export const computeBatchLineProgress = (
   };
 };
 
+/**
+ * Formats a Date or ISO timestamp into YYYY-MM-DD in Asia/Colombo (+05:30).
+ */
+const formatColomboYMD = (input: string | Date): string => {
+  const d = typeof input === 'string' ? new Date(input) : input;
+  if (isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+};
+
+/**
+ * Builds the complete, unpaginated Wash Ready Dispatch Report dataset from the
+ * active/fetched Sewing Line batch list so PDF totals match the Wash Ready KPI card 100%.
+ * Resolves authoritative `lastSewnDate` in Asia/Colombo (+05:30) from `LOG_SEWN` / `SEWN` logs.
+ */
+export const buildWashReadyReportRows = (
+  allBatches: LineBatchItem[],
+  productsList: any[] = []
+): WashReadyDispatchRow[] => {
+  const todayColomboYMD = formatColomboYMD(new Date());
+  const todayMs = Date.parse(todayColomboYMD);
+  const rows: WashReadyDispatchRow[] = [];
+
+  for (const batch of allBatches) {
+    if (String(batch.status || '').toUpperCase() === 'CANCELLED') continue;
+
+    const progress = computeBatchLineProgress(batch, productsList);
+    if (progress.washReadyQty <= 0) continue;
+
+    const logs = Array.isArray(batch.activityLogs) ? batch.activityLogs : [];
+    const pickMaxTimestamp = (filteredLogs: any[]): number => {
+      let maxTs = 0;
+      for (const l of filteredLogs) {
+        const rawTs = l?.timestamp || l?.date || l?.createdAt;
+        if (!rawTs) continue;
+        const ms = new Date(rawTs).getTime();
+        if (!isNaN(ms) && ms > maxTs) {
+          maxTs = ms;
+        }
+      }
+      return maxTs;
+    };
+
+    // 1. Most recent LOG_SEWN / SEWN activity log timestamp
+    const sewnLogs = logs.filter((l: any) => {
+      const act = String(l?.action || '').toUpperCase();
+      return act === 'LOG_SEWN' || act === 'SEWN';
+    });
+    let bestMs = pickMaxTimestamp(sewnLogs);
+
+    // 2. Fallback to latest LINE stage log timestamp
+    if (!bestMs) {
+      const lineLogs = logs.filter(
+        (l: any) => String(l?.stage || '').toUpperCase() === 'LINE'
+      );
+      bestMs = pickMaxTimestamp(lineLogs);
+    }
+
+    // 3. Fallback to batch.updatedAt, batch.productionDate, or batch.createdAt
+    if (!bestMs) {
+      const fallbackRaw = batch.updatedAt || batch.productionDate || batch.createdAt;
+      if (fallbackRaw) {
+        const ms = new Date(fallbackRaw).getTime();
+        if (!isNaN(ms)) bestMs = ms;
+      }
+    }
+
+    const lastSewnDate = bestMs ? formatColomboYMD(new Date(bestMs)) : todayColomboYMD;
+    const lastSewnMs = Date.parse(lastSewnDate);
+    const daysWaiting =
+      !isNaN(todayMs) && !isNaN(lastSewnMs)
+        ? Math.max(0, Math.round((todayMs - lastSewnMs) / 86400000))
+        : 0;
+
+    // Resolve clean garmentName (product name + SKU if available)
+    const batchProds = getBatchProducts(batch, productsList);
+    const garmentLabels = Array.from(
+      new Set(
+        batchProds
+          .map((p) => (p.sku ? `${p.productName} (${p.sku})` : p.productName))
+          .filter(Boolean)
+      )
+    );
+    const garmentName =
+      garmentLabels.length > 0
+        ? garmentLabels.join(', ')
+        : batch.variant?.sku
+        ? `${batch.product?.name || `Product #${batch.productId}`} (${batch.variant.sku})`
+        : batch.product?.name || `Product #${batch.productId}`;
+
+    rows.push({
+      productionNo: batch.productionNo,
+      garmentName,
+      lastSewnDate,
+      daysWaiting,
+      sewnQty: progress.sewnQty,
+      washSentQty: progress.washSentQty,
+      washReadyQty: progress.washReadyQty,
+    });
+  }
+
+  // Sort by lastSewnDate descending (newest sewn ready first), then productionNo
+  rows.sort((a, b) => {
+    const dateCmp = b.lastSewnDate.localeCompare(a.lastSewnDate);
+    if (dateCmp !== 0) return dateCmp;
+    return a.productionNo.localeCompare(b.productionNo);
+  });
+
+  return rows;
+};
+
 export const LinePage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -478,6 +599,7 @@ export const LinePage: React.FC = () => {
   const [detailOrder, setDetailOrder] = useState<any | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [productsList, setProductsList] = useState<any[]>([]);
+  const [isGeneratingWashReadyPdf, setIsGeneratingWashReadyPdf] = useState(false);
 
   // Product Combobox Options
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => [
@@ -1030,6 +1152,31 @@ export const LinePage: React.FC = () => {
     setIsSendToWashOpen(true);
   };
 
+  /**
+   * Generates and downloads the A4 Wash Ready Dispatch Report PDF
+   * from the full unpaginated Sewing Line batch list.
+   */
+  const handleDownloadWashReadyReport = async () => {
+    const rows = buildWashReadyReportRows(batches, productsList);
+    if (rows.length === 0) {
+      toast.info('No wash-ready garment batches awaiting dispatch.');
+      return;
+    }
+
+    setIsGeneratingWashReadyPdf(true);
+    try {
+      await generateWashReadyDispatchPdf(rows, user);
+      toast.success(
+        `Wash Ready Report downloaded (${rows.length} ${rows.length === 1 ? 'batch' : 'batches'}).`
+      );
+    } catch (err) {
+      console.error('Failed to generate Wash Ready Report PDF:', err);
+      toast.error('Failed to generate Wash Ready Report PDF.');
+    } finally {
+      setIsGeneratingWashReadyPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6 w-full pb-12">
       {/* ── Page Header ── */}
@@ -1066,6 +1213,25 @@ export const LinePage: React.FC = () => {
           >
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
+          </Button>
+
+          <Button
+            onClick={handleDownloadWashReadyReport}
+            disabled={isGeneratingWashReadyPdf || loading}
+            className="h-9 px-3 gap-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer disabled:opacity-60"
+            title="Download Wash Ready Dispatch Report PDF"
+          >
+            {isGeneratingWashReadyPdf ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <FileText className="size-3.5" />
+            )}
+            <span>Wash Ready Report</span>
+            {metrics.washReadyQty > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-mono font-bold leading-none">
+                {formatQty(metrics.washReadyQty)}
+              </span>
+            )}
           </Button>
 
           <Button

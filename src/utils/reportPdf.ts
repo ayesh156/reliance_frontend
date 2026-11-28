@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import {
   loadLogoAsDataUrl,
   drawStandardReportHeader,
+  drawStandardReportSignatures,
   drawStandardReportFooter,
   formatReportTimestamp,
   formatCurrency,
@@ -1531,6 +1532,237 @@ export async function generateGarmentProductionPdf(
       'pdf'
     );
   doc.save(filename);
+
+  return doc;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 5B. SEWING LINE WASH READY DISPATCH REPORT PDF GENERATION
+// ══════════════════════════════════════════════════════════════════════════════
+
+export interface WashReadyDispatchRow {
+  productionNo: string;
+  garmentName: string;
+  lastSewnDate: string; // YYYY-MM-DD in Asia/Colombo (+05:30)
+  daysWaiting: number;
+  sewnQty: number;
+  washSentQty: number;
+  washReadyQty: number;
+}
+
+/**
+ * Formats the current date and time in Asia/Colombo (+05:30) timezone
+ * for the Wash Ready Dispatch Report metadata and filename.
+ */
+function getColomboReportDateMeta(now: Date = new Date()): {
+  ymd: string;
+  timestamp: string;
+} {
+  const ymd = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
+  const timeParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Colombo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(now);
+
+  return {
+    ymd,
+    timestamp: `${ymd} ${timeParts}`,
+  };
+}
+
+/**
+ * Generates a factory-ready A4 portrait PDF dispatch sheet listing every garment
+ * batch sewn and awaiting dispatch to the Wash Plant as of today (Asia/Colombo +05:30).
+ * Reuses the exact corporate letterhead, monochrome summary strip, auto-repeated
+ * table headers, 3-column handover sign-off, and single-draw page footers.
+ */
+export async function generateWashReadyDispatchPdf(
+  rows: WashReadyDispatchRow[],
+  user?: { name?: string | null; role?: string | null } | null
+): Promise<jsPDF> {
+  const logoData = await loadLogoAsDataUrl();
+  const { ymd: todayColomboYMD, timestamp: generatedColomboTimestamp } = getColomboReportDateMeta();
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const startX = 42.5;
+  const rightMargin = 552.78;
+  const contentWidth = rightMargin - startX;
+
+  const printedBy = user?.name
+    ? `${user.name} (${user.role || 'Staff'})`
+    : 'System Administrator';
+
+  // Page-1-only corporate letterhead with collision-free right-column title & metadata
+  let curY = drawStandardReportHeader(doc, {
+    logoData,
+    reportTitle: 'WASH READY DISPATCH REPORT',
+    metaRows: [
+      { label: 'DISPATCH DATE:', value: todayColomboYMD, isBold: true },
+      { label: 'GENERATED:', value: generatedColomboTimestamp, isBold: false },
+      { label: 'PRINTED BY:', value: printedBy, isBold: false },
+    ],
+    headerTop: 32,
+    startX,
+    rightMargin,
+  });
+
+  // Aggregate summary totals strictly from the provided unpaginated wash-ready rows
+  const totalWashReadyQty = rows.reduce((sum, r) => sum + Number(r.washReadyQty || 0), 0);
+  const totalSewnQty = rows.reduce((sum, r) => sum + Number(r.sewnQty || 0), 0);
+  const totalWashSentQty = rows.reduce((sum, r) => sum + Number(r.washSentQty || 0), 0);
+
+  // 4-Card Executive Summary Strip (Page 1, Monochrome Crisp Borders)
+  const kpiCards = [
+    { label: '1. WASH-READY BATCHES', value: `${rows.length} Batches` },
+    { label: '2. TOTAL WASH READY', value: `${totalWashReadyQty.toLocaleString('en-LK')} Pcs` },
+    { label: '3. TOTAL SEWN (LISTED)', value: `${totalSewnQty.toLocaleString('en-LK')} Pcs` },
+    { label: '4. DISPATCH DATE', value: todayColomboYMD },
+  ];
+
+  const cardGap = 8;
+  const cardHeight = 36;
+  const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
+
+  kpiCards.forEach((card, idx) => {
+    const cardX = startX + idx * (cardWidth + cardGap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.label, cardX + 5, curY + 11);
+
+    doc.setFontSize(9.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.value, cardX + 5, curY + 24);
+  });
+
+  curY += cardHeight + 14;
+
+  // Factory-ready dispatch table rows (SEWN -> WASH READY -> SENT WASH -> CHECK)
+  const tableBody = rows.map((row, idx) => {
+    const dateLabel =
+      row.daysWaiting > 0
+        ? `${row.lastSewnDate} (${row.daysWaiting}d)`
+        : row.lastSewnDate;
+    return [
+      String(idx + 1),
+      row.productionNo,
+      row.garmentName,
+      dateLabel,
+      Number(row.sewnQty || 0).toLocaleString('en-LK'),
+      {
+        content: Number(row.washReadyQty || 0).toLocaleString('en-LK'),
+        styles: { fontStyle: 'bold' as const },
+      },
+      Number(row.washSentQty || 0).toLocaleString('en-LK'),
+      '[  ]',
+    ];
+  });
+
+  // Bottom TOTAL row aligned with SEWN -> WASH READY -> SENT WASH column order
+  const footRow = [
+    { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+    { content: 'TOTAL', styles: { halign: 'left' as const, fontStyle: 'bold' as const } },
+    { content: `${rows.length} Batches`, styles: { halign: 'left' as const, fontStyle: 'bold' as const } },
+    { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+    { content: totalSewnQty.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+    { content: totalWashReadyQty.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+    { content: totalWashSentQty.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+    { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+  ];
+
+  autoTable(doc, {
+    startY: curY,
+    margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+    theme: 'plain',
+    head: [[
+      '#',
+      'CUTTING NO',
+      'GARMENT / STYLE',
+      'LAST SEWN DATE',
+      'SEWN',
+      'WASH READY',
+      'SENT WASH',
+      'CHECK',
+    ]],
+    body: tableBody,
+    foot: [footRow],
+    headStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    bodyStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontSize: 6.8,
+      lineColor: [226, 232, 240],
+      lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    footStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 7,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    columnStyles: {
+      0: { cellWidth: 24, halign: 'center' },
+      1: { cellWidth: 68, halign: 'left', fontStyle: 'bold' },
+      2: { cellWidth: 142.28, halign: 'left' },
+      3: { cellWidth: 78, halign: 'center' },
+      4: { cellWidth: 46, halign: 'right' },
+      5: { cellWidth: 58, halign: 'right' },
+      6: { cellWidth: 52, halign: 'right' },
+      7: { cellWidth: 42, halign: 'center' },
+    },
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+  });
+
+  // 3-Column Factory Handover Sign-Off Block after table
+  let signY = ((doc as any).lastAutoTable?.finalY ?? curY + 40) + 24;
+  if (signY + 60 > pageHeight - 45) {
+    doc.addPage();
+    signY = 48;
+  }
+
+  drawStandardReportSignatures(doc, signY, startX, rightMargin, [
+    { role: 'SEWING FLOOR SUPERVISOR', desc: 'Prepared & Counted By' },
+    { role: 'DISPATCH / TRANSPORT', desc: 'Lorry / Bundle Handover' },
+    { role: 'WASH PLANT RECEIVER', desc: 'Received & Verified By' },
+  ]);
+
+  // Render page footers strictly once per page after pagination completes
+  drawStandardReportFooter(doc, 'Wash Ready Dispatch Report', startX, rightMargin);
+
+  doc.save(`reliance-wash-ready-report-${todayColomboYMD}.pdf`);
 
   return doc;
 }
