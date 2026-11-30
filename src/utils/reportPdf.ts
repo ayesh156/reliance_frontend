@@ -633,6 +633,13 @@ export function buildProductionExportFilename(
   const todayYmd = new Date().toISOString().split('T')[0];
   const startYmd = toYmd(startDate) || todayYmd;
   const endYmd = toYmd(endDate) || startYmd;
+  if (
+    normStage === 'FINISHING / PACKING' ||
+    normStage === 'FINISHING' ||
+    normStage === 'PACKING'
+  ) {
+    return `reliance-production-finishing-${startYmd}-to-${endYmd}.${ext}`;
+  }
   return `reliance-production-${stageSlug}${viewPart}-${startYmd}-to-${endYmd}.${ext}`;
 }
 
@@ -984,60 +991,64 @@ export function getProductionStageConfig(stageFilter?: string): {
       stageKey: 'FINISHING / PACKING',
       stageLabel: 'Finishing / Packing',
       columns: [
-        { ...colCuttingNo, pdfWidth: 60 },
         {
-          key: 'finishingDate',
-          header: 'Finishing Date',
-          pdfHeader: 'FIN DATE',
-          pdfWidth: 55,
-          getValue: (r) => fmtDateYmd(r.finishingDate || r.lastFinishDate || r.stageDate || r.productionDate || r.date),
+          key: 'dateTime',
+          header: 'Date & Time',
+          pdfHeader: 'DATE & TIME',
+          pdfWidth: 86,
+          getValue: (r) =>
+            r?.dateDisplay && r?.timeDisplay
+              ? `${r.dateDisplay} ${r.timeDisplay}`
+              : fmtDateYmd(r?.date || r?.finishingDate),
         },
-        { ...colStyle, pdfWidth: 140.28 },
         {
-          key: 'receivedForFinishingQty',
-          header: 'Received (Pcs)',
-          pdfHeader: 'RECEIVED',
-          unit: 'Pcs',
+          key: 'productName',
+          header: 'Garment / Style',
+          pdfHeader: 'GARMENT / STYLE',
+          pdfWidth: 175.28,
+          getValue: (r) => (r?.sku ? `${r.productName || 'Garment'} (${r.sku})` : r?.productName || 'Garment'),
+        },
+        {
+          key: 'actionType',
+          header: 'Action',
+          pdfHeader: 'ACTION',
           align: 'center',
-          isNumeric: true,
-          pdfWidth: 52,
-          getValue: (r) => formatAmountNum(Number(r.receivedForFinishingQty ?? (Number(r.washedQty || 0) > 0 ? r.washedQty : r.sentToWashQty) ?? 0)),
-          getNumericValue: (r) => Number(r.receivedForFinishingQty ?? (Number(r.washedQty || 0) > 0 ? r.washedQty : r.sentToWashQty) ?? 0),
+          pdfWidth: 50,
+          getValue: (r) => String(r?.actionType || 'IRON').toUpperCase(),
         },
         {
-          key: 'finishedQty',
-          header: 'Ironed / Packed (Pcs)',
+          key: 'ironedQty',
+          header: 'Ironed (Pcs)',
+          pdfHeader: 'IRONED',
+          unit: 'Pcs',
+          align: 'right',
+          isNumeric: true,
+          pdfWidth: 56,
+          getValue: (r) => Number(r?.ironedQty || 0).toLocaleString('en-LK'),
+          getNumericValue: (r) => Number(r?.ironedQty || 0),
+        },
+        {
+          key: 'packedQty',
+          header: 'Packed (Pcs)',
           pdfHeader: 'PACKED',
           unit: 'Pcs',
-          align: 'center',
+          align: 'right',
           isNumeric: true,
-          pdfWidth: 52,
-          getValue: (r) => formatAmountNum(resolveFinishedQty(r)),
-          getNumericValue: (r) => resolveFinishedQty(r),
+          pdfWidth: 56,
+          getValue: (r) => Number(r?.packedQty || 0).toLocaleString('en-LK'),
+          getNumericValue: (r) => Number(r?.packedQty || 0),
         },
         {
-          key: 'syncedToStockQty',
-          header: 'Synced to Stock (Pcs)',
-          pdfHeader: 'SYNCED',
+          key: 'quantity',
+          header: 'Total Qty (Pcs)',
+          pdfHeader: 'QTY (PCS)',
           unit: 'Pcs',
-          align: 'center',
+          align: 'right',
           isNumeric: true,
-          pdfWidth: 50,
-          getValue: (r) => formatAmountNum(r.syncedToStockQty !== undefined ? Number(r.syncedToStockQty) : (r.isStockSynced ? resolveFinishedQty(r) : 0)),
-          getNumericValue: (r) => (r.syncedToStockQty !== undefined ? Number(r.syncedToStockQty) : (r.isStockSynced ? resolveFinishedQty(r) : 0)),
+          pdfWidth: 63,
+          getValue: (r) => Number(r?.quantity || 0).toLocaleString('en-LK'),
+          getNumericValue: (r) => Number(r?.quantity || 0),
         },
-        {
-          key: 'pendingSyncQty',
-          header: 'Pending Sync (Pcs)',
-          pdfHeader: 'PEND SYNC',
-          unit: 'Pcs',
-          align: 'center',
-          isNumeric: true,
-          pdfWidth: 51,
-          getValue: (r) => formatAmountNum(r.pendingSyncQty !== undefined ? Number(r.pendingSyncQty) : (!r.isStockSynced && r.status !== 'CANCELLED' ? resolveFinishedQty(r) : 0)),
-          getNumericValue: (r) => (r.pendingSyncQty !== undefined ? Number(r.pendingSyncQty) : (!r.isStockSynced && r.status !== 'CANCELLED' ? resolveFinishedQty(r) : 0)),
-        },
-        colStatus,
       ],
     };
   }
@@ -1302,6 +1313,11 @@ export async function generateGarmentProductionPdf(
   const stageConfig = getProductionStageConfig(stageFilter);
   const viewModeLabel = viewMode === 'active' ? 'CURRENT' : 'ALL';
   const normStageUpper = String(stageFilter || 'ALL STAGES').toUpperCase();
+  const isFinishingStage =
+    normStageUpper === 'FINISHING / PACKING' ||
+    normStageUpper === 'FINISHING' ||
+    normStageUpper === 'PACKING';
+
   const shortStageTitleMap: Record<string, string> = {
     'ALL': '',
     'ALL STAGES': '',
@@ -1321,7 +1337,9 @@ export async function generateGarmentProductionPdf(
     'IN STOCK': 'COMPLETED',
   };
   const shortStageTag = shortStageTitleMap[normStageUpper] ?? stageConfig.stageLabel.toUpperCase();
-  const reportTitle = shortStageTag
+  const reportTitle = isFinishingStage
+    ? 'PRODUCTION AUDIT [FINISHING]'
+    : shortStageTag
     ? `PRODUCTION AUDIT [${shortStageTag} • ${viewModeLabel}]`
     : `PRODUCTION AUDIT [${viewModeLabel}]`;
   const dateLabel = options.dateRangeLabel || reportData.dateFilter?.presetLabel || 'Current Period';
@@ -1342,6 +1360,129 @@ export async function generateGarmentProductionPdf(
   };
 
   let curY = drawMasterHeader(32);
+
+  // Dedicated Finishing / Packing A4 PDF branch backed directly by FinishingLog (IRON / PACK) rows
+  if (isFinishingStage) {
+    const finRows = initialRows;
+    const totalIronedQty = finRows.reduce((s, r) => s + Number(r.ironedQty || 0), 0);
+    const totalPackedQty = finRows.reduce((s, r) => s + Number(r.packedQty || 0), 0);
+    const totalFinishingOutput = totalIronedQty + totalPackedQty;
+
+    const finKpiCards = [
+      { label: '1. FINISHING RECORDS', value: `${finRows.length} Entries` },
+      { label: '2. TOTAL IRONED', value: `${totalIronedQty.toLocaleString('en-LK')} Pcs` },
+      { label: '3. TOTAL PACKED', value: `${totalPackedQty.toLocaleString('en-LK')} Pcs` },
+      { label: '4. TOTAL FINISHING OUTPUT', value: `${totalFinishingOutput.toLocaleString('en-LK')} Pcs` },
+    ];
+
+    const cardGap = 8;
+    const cardHeight = 36;
+    const cardWidth = (contentWidth - (finKpiCards.length - 1) * cardGap) / finKpiCards.length;
+
+    finKpiCards.forEach((card, idx) => {
+      const cardX = startX + idx * (cardWidth + cardGap);
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.8);
+      doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.setTextColor(0, 0, 0);
+      doc.text(card.label, cardX + 5, curY + 11);
+
+      doc.setFontSize(9.5);
+      doc.setTextColor(0, 0, 0);
+      doc.text(card.value, cardX + 5, curY + 24);
+    });
+
+    curY += cardHeight + 14;
+
+    const finBody = finRows.map((r, idx) => [
+      String(idx + 1),
+      r.dateDisplay && r.timeDisplay
+        ? `${r.dateDisplay} ${r.timeDisplay}`
+        : String(r.date || '').slice(0, 10),
+      r.sku ? `${r.productName || 'Garment'} (${r.sku})` : r.productName || 'Garment',
+      String(r.actionType || 'IRON').toUpperCase(),
+      Number(r.ironedQty || 0).toLocaleString('en-LK'),
+      Number(r.packedQty || 0).toLocaleString('en-LK'),
+      {
+        content: Number(r.quantity || 0).toLocaleString('en-LK'),
+        styles: { fontStyle: 'bold' as const },
+      },
+    ]);
+
+    const finFoot = [
+      { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+      { content: 'TOTAL', styles: { halign: 'left' as const, fontStyle: 'bold' as const } },
+      { content: `${finRows.length} Records`, styles: { halign: 'left' as const, fontStyle: 'bold' as const } },
+      { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } },
+      { content: totalIronedQty.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+      { content: totalPackedQty.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+      { content: totalFinishingOutput.toLocaleString('en-LK'), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+    ];
+
+    autoTable(doc, {
+      startY: curY,
+      margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+      theme: 'plain',
+      head: [['#', 'DATE & TIME', 'GARMENT / STYLE', 'ACTION', 'IRONED', 'PACKED', 'QTY (PCS)']],
+      body: finBody,
+      foot: [finFoot],
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [0, 0, 0],
+        fontSize: 6.5,
+        fontStyle: 'bold',
+        lineColor: [0, 0, 0],
+        lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+        cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+      },
+      bodyStyles: {
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
+        fontSize: 6.8,
+        lineColor: [226, 232, 240],
+        lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+        cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+      },
+      footStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [0, 0, 0],
+        fontSize: 7,
+        fontStyle: 'bold',
+        lineColor: [0, 0, 0],
+        lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+        cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+      },
+      columnStyles: {
+        0: { cellWidth: 24, halign: 'center' },
+        1: { cellWidth: 86, halign: 'left' },
+        2: { cellWidth: 175.28, halign: 'left' },
+        3: { cellWidth: 50, halign: 'center', fontStyle: 'bold' },
+        4: { cellWidth: 56, halign: 'right' },
+        5: { cellWidth: 56, halign: 'right' },
+        6: { cellWidth: 63, halign: 'right' },
+      },
+      showHead: 'everyPage',
+      showFoot: 'lastPage',
+    });
+
+    drawStandardReportFooter(doc, 'Garment Production Report (Finishing / Packing)', startX, rightMargin);
+
+    const filename =
+      options.filename ||
+      buildProductionExportFilename(
+        stageFilter,
+        viewMode,
+        reportData.dateFilter?.startDate,
+        reportData.dateFilter?.endDate,
+        'pdf'
+      );
+    doc.save(filename);
+    return doc;
+  }
 
   const summary = reportData.summary || {};
   const isSubsetFiltered =

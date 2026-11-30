@@ -258,9 +258,14 @@ export const ReportsPage: React.FC = () => {
   const [selectedProductionBatch, setSelectedProductionBatch] = useState<any | null>(null);
   const [isProductionBatchModalOpen, setIsProductionBatchModalOpen] = useState<boolean>(false);
   const [productionStageFilter, setProductionStageFilter] = useState<string>(() => searchParams.get('stage') || 'ALL STAGES');
+  const [finishingActionFilter, setFinishingActionFilter] = useState<'ALL' | 'IRON' | 'PACK'>('ALL');
   const [productionViewMode, setProductionViewMode] = useState<StageViewMode>(() =>
     searchParams.get('viewMode') === 'active' ? 'active' : 'all'
   );
+  const isFinishingStage = useMemo(() => {
+    const norm = String(productionStageFilter || '').toUpperCase().trim();
+    return norm === 'FINISHING / PACKING' || norm === 'FINISHING' || norm === 'PACKING';
+  }, [productionStageFilter]);
 
   // Single authoritative URL query parameter sync across all report modules & filters.
   // Compares serialized strings before calling setSearchParams to prevent redundant history updates or param stripping.
@@ -324,6 +329,7 @@ export const ReportsPage: React.FC = () => {
 
   const handleProductionStageChange = (stage: string) => {
     setProductionStageFilter(stage);
+    setFinishingActionFilter('ALL');
     setCurrentPage(1);
   };
 
@@ -880,11 +886,16 @@ export const ReportsPage: React.FC = () => {
       if (activeChequeTab === 'BOUNCED') return reportData.bouncedCheques || [];
       return reportData.tableItems || [];
     }
-    if (activeModule === 'production' && reportData?.tableItems) {
-      return reportData.tableItems || [];
+    if (activeModule === 'production') {
+      if (isFinishingStage && Array.isArray(reportData?.finishingItems)) {
+        return reportData.finishingItems;
+      }
+      if (reportData?.tableItems) {
+        return reportData.tableItems || [];
+      }
     }
     return reportData?.tableItems || [];
-  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode]);
+  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage]);
 
   /**
    * Exports Garment Production Report to CSV using the active stage's dynamic columns
@@ -895,6 +906,45 @@ export const ReportsPage: React.FC = () => {
       const items = filteredRows || [];
       if (!items.length) {
         toast.error('No production records found to export for the selected date range');
+        return;
+      }
+
+      if (isFinishingStage) {
+        const headers = ['"Date"', '"Time"', '"Garment / Style"', '"SKU"', '"Action"', '"Ironed (Pcs)"', '"Packed (Pcs)"', '"Total Qty (Pcs)"'];
+        const csvRows = items.map((row: any) => [
+          `"${String(row.dateDisplay || (row.date ? String(row.date).slice(0, 10) : '')).replace(/"/g, '""')}"`,
+          `"${String(row.timeDisplay || '').replace(/"/g, '""')}"`,
+          `"${String(row.productName || 'Garment').replace(/"/g, '""')}"`,
+          `"${String(row.sku || '').replace(/"/g, '""')}"`,
+          `"${String(row.actionType || 'IRON').toUpperCase()}"`,
+          Number(row.ironedQty || 0),
+          Number(row.packedQty || 0),
+          Number(row.quantity || 0),
+        ].join(','));
+
+        const sumIroned = items.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
+        const sumPacked = items.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
+        const sumTotal = items.reduce((acc: number, r: any) => acc + Number(r.quantity || 0), 0);
+        const totalsRow = ['"TOTAL"', '""', `"${items.length} Records"`, '""', '""', sumIroned, sumPacked, sumTotal].join(',');
+
+        const csvContent = '\uFEFF' + [headers.join(','), ...csvRows, totalsRow].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const dynamicCsvFilename = buildProductionExportFilename(
+          productionStageFilter,
+          productionViewMode,
+          reportData?.dateFilter?.startDate,
+          reportData?.dateFilter?.endDate,
+          'csv'
+        );
+        link.href = url;
+        link.setAttribute('download', dynamicCsvFilename);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        toast.success('Production Report (Finishing / Packing) exported to CSV!');
         return;
       }
       const cols = productionStageConfig.columns;
@@ -1010,14 +1060,20 @@ export const ReportsPage: React.FC = () => {
     toast.success('Expenses ledger exported to CSV successfully!');
   };
 
-  // Client-side search within table
+  // Client-side search within table (+ optional IRON/PACK filter on Finishing stage)
   const filteredRows = useMemo(() => {
-    if (!searchQuery.trim()) return allRows;
+    let list = allRows;
+    if (activeModule === 'production' && isFinishingStage && finishingActionFilter !== 'ALL') {
+      list = list.filter(
+        (row) => String(row?.actionType || '').toUpperCase() === finishingActionFilter
+      );
+    }
+    if (!searchQuery.trim()) return list;
     const q = searchQuery.toLowerCase();
-    return allRows.filter((row) =>
+    return list.filter((row) =>
       Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
     );
-  }, [allRows, searchQuery]);
+  }, [allRows, searchQuery, activeModule, isFinishingStage, finishingActionFilter]);
 
   // Client-side Pagination Math
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
@@ -1040,6 +1096,34 @@ export const ReportsPage: React.FC = () => {
     if (activeModule !== 'production') return null;
 
     const rows = filteredRows;
+
+    if (isFinishingStage) {
+      const totalIronedQty = rows.reduce((sum, r) => sum + Number(r.ironedQty || 0), 0);
+      const totalPackedQty = rows.reduce((sum, r) => sum + Number(r.packedQty || 0), 0);
+      const totalFinishingOutput = totalIronedQty + totalPackedQty;
+      return {
+        totalBatches: rows.length,
+        totalCutPieces: Number(summary.totalCutPieces || 0),
+        totalLineIntake: Number(summary.totalLineIntake || 0),
+        inSewingWip: Number(summary.inSewingWip || 0),
+        washReadyOnLine: Number(summary.washReadyOnLine || 0),
+        unsewnOnLine: Number(summary.unsewnOnLine || 0),
+        totalSewnOutput: Number(summary.totalSewnOutput || 0),
+        totalWashReady: Number(summary.totalWashReady || 0),
+        inWashTotal: Number(summary.inWashTotal || 0),
+        ironedAndPacked: totalFinishingOutput,
+        totalIronedQty,
+        totalPackedQty,
+        finishingRecordCount: rows.length,
+        fullyFinishedSynced: Number(summary.fullyFinishedSynced || 0),
+        totalMaterialsCut: Number(summary.totalCutPieces || 0),
+        completedQuantity: totalFinishingOutput,
+        pendingStockSync: Number(summary.pendingStockSync || 0),
+        syncedToInventory: Number(summary.fullyFinishedSynced || 0),
+        currentWip: Number(summary.inSewingWip || 0),
+      };
+    }
+
     const isSubsetFiltered =
       productionViewMode === 'active' ||
       (productionStageFilter && productionStageFilter !== 'ALL STAGES' && productionStageFilter !== 'ALL') ||
@@ -1795,6 +1879,33 @@ export const ReportsPage: React.FC = () => {
                 />
               </div>
             )}
+
+            {/* Quick Action Filter (All | IRON | PACK) when Finishing / Packing is selected */}
+            {activeModule === 'production' && isFinishingStage && (
+              <div className={`inline-flex items-center rounded-lg p-0.5 border text-xs ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-slate-100 border-slate-200'}`}>
+                {(['ALL', 'IRON', 'PACK'] as const).map((act) => (
+                  <button
+                    key={act}
+                    type="button"
+                    onClick={() => {
+                      setFinishingActionFilter(act);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                      finishingActionFilter === act
+                        ? act === 'IRON'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : act === 'PACK'
+                          ? 'bg-emerald-600 text-white shadow-2xs'
+                          : 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {act === 'ALL' ? 'All' : act}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Right Corner: Stage View Toggle, Selected Badge & Chart Toggle Button */}
@@ -2179,7 +2290,11 @@ export const ReportsPage: React.FC = () => {
                   <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
                     {formatQty(productionKPIs?.ironedAndPacked ?? summary.ironedAndPacked ?? summary.completedQuantity ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">Quality checked &amp; packed</p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {isFinishingStage
+                      ? `Ironed: ${formatQty(productionKPIs?.totalIronedQty ?? 0)} • Packed: ${formatQty(productionKPIs?.totalPackedQty ?? 0)}`
+                      : 'Quality checked & packed'}
+                  </p>
                 </div>
 
                 {/* Stage 6: Finished Inventory - Fully Finished / Synced */}
@@ -2598,6 +2713,66 @@ export const ReportsPage: React.FC = () => {
                   }
 
                   if (activeModule === 'production') {
+                    if (isFinishingStage) {
+                      const actType = String(row.actionType || 'IRON').toUpperCase();
+                      const isPack = actType === 'PACK';
+                      return (
+                        <div
+                          key={row.id || `fin-${idx}`}
+                          className="p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-xs space-y-2.5 text-xs select-none"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] px-2 py-0.5 font-bold ${
+                                isPack
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                                  : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-300 dark:border-blue-800'
+                              }`}
+                            >
+                              {actType}
+                            </Badge>
+                            <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono shrink-0">
+                              <Calendar className="size-3" />
+                              <span>{row.dateDisplay || String(row.date || '').slice(0, 10)}</span>
+                              {row.timeDisplay && <span className="text-slate-500">{row.timeDisplay}</span>}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {row.productImage ? (
+                              <img
+                                src={getProductImageUrl(row.productImage)}
+                                alt=""
+                                className="size-8 rounded-md object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="size-8 rounded-md bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-slate-400 shrink-0">
+                                <Package className="size-3.5" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-900 dark:text-zinc-100 text-xs sm:text-sm truncate block">
+                                {row.productName || 'Garment'}
+                              </span>
+                              {row.sku && (
+                                <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono block truncate">
+                                  SKU: {row.sku}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-zinc-800/80 text-[11px]">
+                            <span className="text-slate-400 dark:text-zinc-500 font-medium">Logged Quantity</span>
+                            <span className={`font-mono font-bold text-sm ${isPack ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}`}>
+                              {formatQty(row.quantity || 0)} Pcs
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     const numericCols = productionStageConfig.columns.filter((c) => c.isNumeric);
                     const statusText = productionStageConfig.columns.find((c) => c.key === 'status')?.getValue(row) || row.status || 'CUTTING';
                     const dateCol = productionStageConfig.columns.find((c) => c.key.toLowerCase().includes('date'));
@@ -2893,13 +3068,13 @@ export const ReportsPage: React.FC = () => {
                         <tr
                           key={idx}
                           onClick={() => {
-                            if (activeModule === 'production') {
+                            if (activeModule === 'production' && !isFinishingStage) {
                               setSelectedProductionBatch(row);
                               setIsProductionBatchModalOpen(true);
                             }
                           }}
                           className={`transition-colors ${
-                            activeModule === 'production'
+                            activeModule === 'production' && !isFinishingStage
                               ? 'cursor-pointer hover:bg-slate-100/90 dark:hover:bg-zinc-800/90 group/prod'
                               : 'hover:bg-blue-50/50 dark:hover:bg-zinc-800/50'
                           } ${
@@ -3093,6 +3268,22 @@ export const ReportsPage: React.FC = () => {
                                     </td>
                                   );
                                 }
+                                if (col.key === 'dateTime') {
+                                  return (
+                                    <td key={col.key} className="py-2.5 px-3 font-mono text-xs whitespace-nowrap">
+                                      <div className="flex flex-col leading-tight">
+                                        <span className="font-semibold text-slate-800 dark:text-zinc-200">
+                                          {row.dateDisplay || (row.date ? String(row.date).slice(0, 10) : '-')}
+                                        </span>
+                                        {row.timeDisplay && (
+                                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                                            {row.timeDisplay}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  );
+                                }
                                 if (col.key === 'productName') {
                                   return (
                                     <td key={col.key} className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
@@ -3108,8 +3299,33 @@ export const ReportsPage: React.FC = () => {
                                             <Package className="size-3.5" />
                                           </div>
                                         )}
-                                        <span className="font-semibold text-slate-900 dark:text-white">{val}</span>
+                                        <div className="min-w-0">
+                                          <span className="font-semibold text-slate-900 dark:text-white block">{row.productName || val}</span>
+                                          {isFinishingStage && row.sku && (
+                                            <span className="text-[11px] text-slate-400 dark:text-zinc-500 font-mono block">
+                                              SKU: {row.sku}
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
+                                    </td>
+                                  );
+                                }
+                                if (col.key === 'actionType') {
+                                  const actUpper = String(val || 'IRON').toUpperCase();
+                                  const isPack = actUpper === 'PACK';
+                                  return (
+                                    <td key={col.key} className="py-2.5 px-3 text-center whitespace-nowrap">
+                                      <Badge
+                                        variant="outline"
+                                        className={`text-[10px] font-bold ${
+                                          isPack
+                                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                                            : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-300 dark:border-blue-800'
+                                        }`}
+                                      >
+                                        {actUpper}
+                                      </Badge>
                                     </td>
                                   );
                                 }
@@ -3296,6 +3512,13 @@ export const ReportsPage: React.FC = () => {
                           return (
                             <td key={col.key} className="py-2.5 px-3 text-center font-mono">
                               {filteredRows.length} Batches
+                            </td>
+                          );
+                        }
+                        if (col.key === 'actionType') {
+                          return (
+                            <td key={col.key} className="py-2.5 px-3 text-center font-mono">
+                              {filteredRows.length} Records
                             </td>
                           );
                         }

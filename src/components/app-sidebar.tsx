@@ -229,6 +229,8 @@ export function AppSidebar() {
                       ? "Production • Cutting"
                       : sub.path === "/system/line"
                       ? "Production • Sewing Line"
+                      : sub.path === "/system/finishing"
+                      ? "Production • Finishing"
                       : "Production • Wash Stage"
 
                   return (
