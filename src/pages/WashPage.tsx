@@ -111,6 +111,7 @@ interface WashBatchItem {
   notes?: string | null;
   productionDate: string;
   createdAt: string;
+  updatedAt?: string;
   targetProducts?: any;
   product: {
     id: number;
@@ -126,7 +127,70 @@ interface WashBatchItem {
     stock?: number;
   } | null;
   materialUsages?: any[];
+  activityLogs?: any[];
 }
+
+/**
+ * Resolves the authoritative Wash Intake Date & Time for a batch on the Washing Stage page:
+ * 1. Scans `batch.activityLogs` for `SEND_TO_WASH` entries (or `WASHING` stage logs whose
+ *    action includes `SEND_TO_WASH`) and selects the latest valid timestamp.
+ * 2. Legacy fallback: earliest `stage === 'WASHING'` log timestamp, then `batch.updatedAt`,
+ *    and finally `batch.productionDate` / `batch.createdAt`.
+ */
+export const getBatchWashIntakeDate = (batch: Partial<WashBatchItem> & Record<string, any>): string => {
+  const logs = Array.isArray(batch?.activityLogs) ? batch.activityLogs : [];
+
+  // 1. Latest valid SEND_TO_WASH timestamp (reflects most recent wash dispatch)
+  let latestSendMs = 0;
+  let latestSendRaw = '';
+  for (const log of logs) {
+    const act = String(log?.action || '').toUpperCase();
+    const stg = String(log?.stage || '').toUpperCase();
+    const isSendToWash = act === 'SEND_TO_WASH' || (stg === 'WASHING' && act.includes('SEND_TO_WASH'));
+    if (!isSendToWash || !log?.timestamp) continue;
+    const ms = new Date(log.timestamp).getTime();
+    if (!isNaN(ms) && ms > latestSendMs) {
+      latestSendMs = ms;
+      latestSendRaw = String(log.timestamp);
+    }
+  }
+  if (latestSendRaw) return latestSendRaw;
+
+  // 2. Legacy fallback: earliest WASHING stage log timestamp
+  let earliestWashMs = Infinity;
+  let earliestWashRaw = '';
+  for (const log of logs) {
+    const stg = String(log?.stage || '').toUpperCase();
+    if (stg !== 'WASHING' || !log?.timestamp) continue;
+    const ms = new Date(log.timestamp).getTime();
+    if (!isNaN(ms) && ms < earliestWashMs) {
+      earliestWashMs = ms;
+      earliestWashRaw = String(log.timestamp);
+    }
+  }
+  if (earliestWashRaw) return earliestWashRaw;
+
+  // 3. Final fallbacks: batch.updatedAt -> batch.productionDate -> batch.createdAt
+  return String(batch?.updatedAt || batch?.productionDate || batch?.createdAt || '');
+};
+
+/**
+ * Computes Asia/Colombo (+05:30) epoch boundaries for a DateRangePicker selection.
+ */
+const getColomboDayBounds = (from: Date, to?: Date): { fromTime: number; toTime: number } => {
+  const toYmd = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const fromYmd = toYmd(from);
+  const endYmd = to ? toYmd(to) : fromYmd;
+  return {
+    fromTime: new Date(`${fromYmd}T00:00:00.000+05:30`).getTime(),
+    toTime: new Date(`${endYmd}T23:59:59.999+05:30`).getTime(),
+  };
+};
 
 export interface ParsedWashBatchProduct {
   productId: number;
@@ -355,20 +419,17 @@ export const WashPage: React.FC = () => {
     }
 
     if (dateRange?.from) {
-      const fromTime = new Date(dateRange.from).setHours(0, 0, 0, 0);
-      const toTime = dateRange.to
-        ? new Date(dateRange.to).setHours(23, 59, 59, 999)
-        : new Date(dateRange.from).setHours(23, 59, 59, 999);
+      const { fromTime, toTime } = getColomboDayBounds(dateRange.from, dateRange.to);
 
       list = list.filter((b: any) => {
-        // Strictly evaluate Washing-stage event logs within [fromTime, toTime]
+        // Strictly evaluate Washing-stage event logs (SEND_TO_WASH / WASH_COMPLETED / STOCK_SYNC) in +05:30
         const hasWashLogInRange = (b.activityLogs || []).some((log: any) => {
           const act = String(log.action || '').toUpperCase();
           const stg = String(log.stage || '').toUpperCase();
-          const isWashEvent = stg === 'WASHING' || act.includes('WASH');
-          if (!isWashEvent) return false;
+          const isWashEvent = stg === 'WASHING' || act.includes('WASH') || act === 'STOCK_SYNC';
+          if (!isWashEvent || !log.timestamp) return false;
           const t = new Date(log.timestamp).getTime();
-          return t >= fromTime && t <= toTime;
+          return !isNaN(t) && t >= fromTime && t <= toTime;
         });
         return hasWashLogInRange;
       });
@@ -388,8 +449,8 @@ export const WashPage: React.FC = () => {
     switch (sortBy) {
       case 'oldest':
         list.sort((a, b) => {
-          const dateA = new Date(a.productionDate || a.createdAt).getTime();
-          const dateB = new Date(b.productionDate || b.createdAt).getTime();
+          const dateA = new Date(getBatchWashIntakeDate(a) || 0).getTime() || 0;
+          const dateB = new Date(getBatchWashIntakeDate(b) || 0).getTime() || 0;
           return dateA - dateB || a.id - b.id;
         });
         break;
@@ -402,7 +463,11 @@ export const WashPage: React.FC = () => {
         break;
       case 'newest':
       default:
-        // Preserves backend sorted order (createdAt: desc)
+        list.sort((a, b) => {
+          const dateA = new Date(getBatchWashIntakeDate(a) || 0).getTime() || 0;
+          const dateB = new Date(getBatchWashIntakeDate(b) || 0).getTime() || 0;
+          return dateB - dateA || b.id - a.id;
+        });
         break;
     }
 
@@ -430,10 +495,7 @@ export const WashPage: React.FC = () => {
       const t = new Date(ts).getTime();
       if (isNaN(t)) return false;
       if (!dateRange?.from) return true;
-      const fromTime = new Date(dateRange.from).setHours(0, 0, 0, 0);
-      const toTime = dateRange.to
-        ? new Date(dateRange.to).setHours(23, 59, 59, 999)
-        : new Date(dateRange.from).setHours(23, 59, 59, 999);
+      const { fromTime, toTime } = getColomboDayBounds(dateRange.from, dateRange.to);
       return t >= fromTime && t <= toTime;
     };
 
@@ -917,8 +979,11 @@ export const WashPage: React.FC = () => {
                   <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 w-28 min-w-[100px]">
                     Cutting No
                   </TableHead>
-                  <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 w-28">
-                    Date &amp; Time
+                  <TableHead
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 w-28"
+                    title="Date sent to Wash Plant"
+                  >
+                    Wash Intake Date
                   </TableHead>
                   <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400">
                     PRODUCT
@@ -979,9 +1044,9 @@ export const WashPage: React.FC = () => {
                         </div>
                       </TableCell>
 
-                      {/* 2. Date & Time (Clean 2-line break) */}
+                      {/* 2. Wash Intake Date & Time (Clean 2-line break) */}
                       <TableCell className="align-middle text-xs font-mono w-28">
-                        {renderSriLankaDateTime(batch.productionDate || batch.createdAt)}
+                        {renderSriLankaDateTime(getBatchWashIntakeDate(batch))}
                       </TableCell>
 
                       {/* 3. PRODUCT (Maximized width & single line fallback) */}
@@ -1175,7 +1240,7 @@ export const WashPage: React.FC = () => {
                   </div>
 
                   <p className="text-[10px] text-slate-400 font-mono">
-                    {formatSriLankaDateTime(batch.productionDate || batch.createdAt)}
+                    {formatSriLankaDateTime(getBatchWashIntakeDate(batch))}
                   </p>
 
                   {/* Garment Details / Products List */}
