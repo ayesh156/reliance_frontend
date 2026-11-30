@@ -43,6 +43,13 @@ export interface GarmentProductionReportProps {
   reportData?: {
     summary?: any;
     tableItems?: any[];
+    finishingItems?: any[];
+    finishingSummary?: {
+      totalIronedQty?: number;
+      totalPackedQty?: number;
+      totalFinishingOutput?: number;
+      recordCount?: number;
+    };
     dateFilter?: any;
   } | null;
   filteredRows?: any[];
@@ -168,7 +175,12 @@ export const GarmentProductionReport: React.FC<GarmentProductionReportProps> = (
       : rows.reduce((sum, row) => sum + Number(row.sentToWashQty || 0) + Number(row.washedQty || 0), 0);
 
     // 5. Stage 5 (Iron & Pack): Ironed & Packed
-    const ironedAndPacked = !isSubsetFiltered && summary.ironedAndPacked !== undefined
+    const totalIronedQty = Number(summary.totalIronedQty ?? reportData?.finishingSummary?.totalIronedQty ?? 0);
+    const totalPackedQty = Number(summary.totalPackedQty ?? reportData?.finishingSummary?.totalPackedQty ?? 0);
+    const isAllStagesSelected = !selectedStage || selectedStage === 'ALL STAGES' || selectedStage === 'ALL';
+    const ironedAndPacked = isAllStagesSelected && summary.ironedAndPacked !== undefined
+      ? Number(summary.ironedAndPacked)
+      : !isSubsetFiltered && summary.ironedAndPacked !== undefined
       ? Number(summary.ironedAndPacked)
       : rows.reduce((sum, row) => {
           const logged = Array.isArray(row.finishLogs) && row.finishLogs.length > 0
@@ -206,10 +218,12 @@ export const GarmentProductionReport: React.FC<GarmentProductionReportProps> = (
       totalWashReady,
       inWashTotal,
       ironedAndPacked,
+      totalIronedQty,
+      totalPackedQty,
       fullyFinishedSynced,
       pendingStockSync,
     };
-  }, [rows, summary, viewMode, selectedStage]);
+  }, [rows, summary, viewMode, selectedStage, reportData]);
 
   const stageConfig = useMemo(() => getProductionStageConfig(selectedStage), [selectedStage]);
 
@@ -408,7 +422,11 @@ export const GarmentProductionReport: React.FC<GarmentProductionReportProps> = (
           <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
             {formatQty(kpis.ironedAndPacked)} <span className="text-xs font-medium text-slate-500">Pcs</span>
           </p>
-          <p className="text-[11px] text-slate-400 mt-1">Quality checked &amp; packed</p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            {kpis.ironedAndPacked > 0 && (kpis.totalIronedQty > 0 || kpis.totalPackedQty > 0)
+              ? `Ironed: ${formatQty(kpis.totalIronedQty)} • Packed: ${formatQty(kpis.totalPackedQty)}`
+              : 'Quality checked & packed'}
+          </p>
         </div>
 
         {/* Stage 6: Fully Finished / Synced */}

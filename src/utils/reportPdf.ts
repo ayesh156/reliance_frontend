@@ -1118,7 +1118,16 @@ export function getProductionStageConfig(stageFilter?: string): {
         pdfWidth: 52,
         getValue: (r) => fmtDateYmd(r.stageDate || r.productionDate || r.date),
       },
-      { ...colStyle, pdfWidth: 109.28 },
+      {
+        key: 'productName',
+        header: 'Garment / Style',
+        pdfHeader: 'GARMENT / STYLE',
+        pdfWidth: 109.28,
+        getValue: (r) =>
+          r.rowType === 'FINISHING' && r.sku
+            ? `${r.productName || 'Garment'} (${r.sku})`
+            : r.productName || r.product?.name || '-',
+      },
       {
         key: 'cutQtyYards',
         header: 'Cut Qty (Yard)',
@@ -1127,8 +1136,8 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 48,
-        getValue: (r) => formatAmountNum(resolveCutYards(r)),
-        getNumericValue: (r) => resolveCutYards(r),
+        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatAmountNum(resolveCutYards(r))),
+        getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : resolveCutYards(r)),
       },
       {
         key: 'lineIntakeQty',
@@ -1138,8 +1147,10 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 48,
-        getValue: (r) => formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
-        getNumericValue: (r) => Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
+        getValue: (r) =>
+          r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
+        getNumericValue: (r) =>
+          r.rowType === 'FINISHING' ? 0 : Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
       },
       {
         key: 'sewnQty',
@@ -1149,8 +1160,8 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 50,
-        getValue: (r) => formatAmountNum(Number(r.sewnQty || 0)),
-        getNumericValue: (r) => Number(r.sewnQty || 0),
+        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.sewnQty || 0))),
+        getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : Number(r.sewnQty || 0)),
       },
       {
         key: 'washedQty',
@@ -1160,8 +1171,8 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 46,
-        getValue: (r) => formatAmountNum(Number(r.washedQty || 0)),
-        getNumericValue: (r) => Number(r.washedQty || 0),
+        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.washedQty || 0))),
+        getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : Number(r.washedQty || 0)),
       },
       {
         key: 'finishedQty',
@@ -1171,12 +1182,56 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 52,
-        getValue: (r) => formatAmountNum(resolveFinishedQty(r)),
-        getNumericValue: (r) => resolveFinishedQty(r),
+        getValue: (r) =>
+          r.rowType === 'FINISHING'
+            ? formatAmountNum(Number(r.quantity ?? r.finishedQty ?? 0))
+            : formatAmountNum(resolveFinishedQty(r)),
+        getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : resolveFinishedQty(r)),
       },
       colStatus,
     ],
   };
+}
+
+/**
+ * Merges ProductionOrder batch rows and FinishingLog (`IRON` / `PACK`) items into a single
+ * chronologically sorted list (newest first) for the unified `All Stages` report view,
+ * PDF, and CSV exports.
+ */
+export function buildUnifiedAllStagesRows(batchRows: any[] = [], finishingItems: any[] = []): any[] {
+  const mappedBatches = (batchRows || []).map((b) => ({
+    ...b,
+    rowType: 'BATCH' as const,
+  }));
+
+  const mappedFinishing = (finishingItems || []).map((fin) => {
+    const act = String(fin?.actionType || 'IRON').toUpperCase();
+    return {
+      ...fin,
+      rowType: 'FINISHING' as const,
+      cuttingNo: 'FINISHING',
+      productionNo: 'FINISHING',
+      stageDate: fin?.dateDisplay || (fin?.date ? String(fin.date).slice(0, 10) : ''),
+      productionDate: fin?.date || fin?.dateDisplay || '',
+      actionType: act,
+      status: `FIN • ${act}`,
+      finishedQty: Number(fin?.quantity || 0),
+      syncedToStockQty: 0,
+      cutQtyYards: 0,
+      lineIntakeQty: 0,
+      sewnQty: 0,
+      washedQty: 0,
+    };
+  });
+
+  const combined = [...mappedBatches, ...mappedFinishing];
+  combined.sort((a, b) => {
+    const tsA = new Date(a.productionDate || a.stageDate || a.createdAt || a.date || 0).getTime() || 0;
+    const tsB = new Date(b.productionDate || b.stageDate || b.createdAt || b.date || 0).getTime() || 0;
+    return tsB - tsA;
+  });
+
+  return combined;
 }
 
 /**
@@ -1289,6 +1344,13 @@ export async function generateGarmentProductionPdf(
   reportData: {
     summary?: any;
     tableItems?: any[];
+    finishingItems?: any[];
+    finishingSummary?: {
+      totalIronedQty?: number;
+      totalPackedQty?: number;
+      totalFinishingOutput?: number;
+      recordCount?: number;
+    };
     dateFilter?: any;
   },
   options: GarmentProductionPdfOptions = {}
@@ -1296,7 +1358,16 @@ export async function generateGarmentProductionPdf(
   const stageFilter = options.stageFilter;
   const viewMode = options.viewMode || 'all';
   const initialRows = reportData.tableItems || [];
-  const rawRows = initialRows.filter((r) => matchProductionStage(r, stageFilter, viewMode));
+  const normStageCheck = String(stageFilter || 'ALL STAGES').toUpperCase().trim();
+  const isAllStagesInput = !normStageCheck || normStageCheck === 'ALL' || normStageCheck === 'ALL STAGES';
+  const hasFinishingInTable = initialRows.some((r) => r?.rowType === 'FINISHING');
+  const rawRows =
+    isAllStagesInput && !hasFinishingInTable && Array.isArray(reportData.finishingItems) && reportData.finishingItems.length > 0
+      ? buildUnifiedAllStagesRows(
+          initialRows.filter((r) => matchProductionStage(r, stageFilter, viewMode)),
+          reportData.finishingItems
+        )
+      : initialRows.filter((r) => r?.rowType === 'FINISHING' || matchProductionStage(r, stageFilter, viewMode));
   const logoData = await loadLogoAsDataUrl();
 
   const doc = new jsPDF({
@@ -1394,6 +1465,13 @@ export async function generateGarmentProductionPdf(
       doc.setFontSize(9.5);
       doc.setTextColor(0, 0, 0);
       doc.text(card.value, cardX + 5, curY + 24);
+
+      if ((card as any).sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        doc.setTextColor(71, 85, 105);
+        doc.text(String((card as any).sub), cardX + 5, curY + 32);
+      }
     });
 
     curY += cardHeight + 14;
@@ -1536,7 +1614,21 @@ export async function generateGarmentProductionPdf(
   const inWashTotal = !isSubsetFiltered && summary.inWashTotal !== undefined
     ? Number(summary.inWashTotal)
     : rawRows.reduce((s, r) => s + Number(r.sentToWashQty || 0) + Number(r.washedQty || 0), 0);
-  const ironedAndPacked = !isSubsetFiltered && (summary.ironedAndPacked !== undefined || summary.completedQuantity !== undefined)
+  const isAllStagesPdf = !normStageUpper || normStageUpper === 'ALL' || normStageUpper === 'ALL STAGES';
+  const finSummary = reportData.finishingSummary || {};
+  const finItems = Array.isArray(reportData.finishingItems) ? reportData.finishingItems : [];
+  const totalIronedForCard = Number(summary.totalIronedQty ?? finSummary.totalIronedQty ?? 0);
+  const totalPackedForCard = Number(summary.totalPackedQty ?? finSummary.totalPackedQty ?? 0);
+  const authoritativeFinishingOutput =
+    summary.ironedAndPacked !== undefined
+      ? Number(summary.ironedAndPacked)
+      : finSummary.totalFinishingOutput !== undefined
+      ? Number(finSummary.totalFinishingOutput)
+      : totalIronedForCard + totalPackedForCard;
+
+  const ironedAndPacked = isAllStagesPdf
+    ? authoritativeFinishingOutput
+    : !isSubsetFiltered && (summary.ironedAndPacked !== undefined || summary.completedQuantity !== undefined)
     ? Number(summary.ironedAndPacked ?? summary.completedQuantity ?? 0)
     : rawRows.reduce((s, r) => {
         const logged = Array.isArray(r.finishLogs) && r.finishLogs.length > 0
@@ -1561,7 +1653,14 @@ export async function generateGarmentProductionPdf(
     { label: card2Label, value: `${formatAmountNum(card2Value)} Pcs` },
     { label: card3Label, value: `${formatAmountNum(card3Value)} Pcs` },
     { label: '4. IN WASH / WASHED', value: `${formatAmountNum(inWashTotal)} Pcs` },
-    { label: '5. IRONED & PACKED', value: `${formatAmountNum(ironedAndPacked)} Pcs` },
+    {
+      label: '5. IRONED & PACKED',
+      value: `${formatAmountNum(ironedAndPacked)} Pcs`,
+      sub:
+        isAllStagesPdf && ironedAndPacked > 0
+          ? `Ironed: ${totalIronedForCard.toLocaleString('en-LK')} • Packed: ${totalPackedForCard.toLocaleString('en-LK')}`
+          : undefined,
+    },
     { label: '6. FINISHED / SYNCED', value: `${formatAmountNum(fullyFinishedSynced)} Pcs` },
   ];
 
@@ -1588,6 +1687,13 @@ export async function generateGarmentProductionPdf(
       doc.setFontSize(9.5);
       doc.setTextColor(0, 0, 0);
       doc.text(card.value, cardX + 5, curY + 24);
+
+      if ((card as any).sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        doc.setTextColor(71, 85, 105);
+        doc.text(String((card as any).sub), cardX + 5, curY + 32);
+      }
     });
 
     curY += cardHeight + 6;
@@ -1600,16 +1706,31 @@ export async function generateGarmentProductionPdf(
 
   const tableData = rawRows.map((r) => stageCols.map((col) => String(col.getValue(r))));
 
+  const batchOnlyRows = rawRows.filter((r) => r?.rowType !== 'FINISHING');
+  const finishingOnlyRows = rawRows.filter((r) => r?.rowType === 'FINISHING');
+  const finIronSum = finishingOnlyRows.reduce((acc, r) => acc + Number(r.ironedQty || 0), 0);
+  const finPackSum = finishingOnlyRows.reduce((acc, r) => acc + Number(r.packedQty || 0), 0);
+
   const footRow = stageCols.map((col, idx) => {
     if (idx === 0) {
       return { content: 'TOTAL', styles: { halign: 'left' as const, fontStyle: 'bold' as const } };
     }
     if (col.isNumeric && col.getNumericValue) {
-      const colSum = rawRows.reduce((acc, r) => acc + col.getNumericValue!(r), 0);
+      const colSum = batchOnlyRows.reduce((acc, r) => acc + col.getNumericValue!(r), 0);
+      if (isAllStagesPdf && col.key === 'finishedQty' && finishingOnlyRows.length > 0) {
+        return {
+          content: `${formatAmountNum(colSum)} Synced\nIron: ${finIronSum.toLocaleString('en-LK')} • Pack: ${finPackSum.toLocaleString('en-LK')}`,
+          styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const },
+        };
+      }
       return { content: formatAmountNum(colSum), styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const } };
     }
     if (col.key === 'status') {
-      return { content: `${rawRows.length} Batches`, styles: { halign: 'center' as const, fontStyle: 'bold' as const } };
+      const statusSummary =
+        isAllStagesPdf && finishingOnlyRows.length > 0
+          ? `${batchOnlyRows.length} Batches • ${finishingOnlyRows.length} Fin.`
+          : `${batchOnlyRows.length} Batches`;
+      return { content: statusSummary, styles: { halign: 'center' as const, fontStyle: 'bold' as const } };
     }
     return { content: '', styles: { halign: 'center' as const, fontStyle: 'bold' as const } };
   });

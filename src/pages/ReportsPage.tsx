@@ -12,7 +12,7 @@ import { SearchableSelect, type SearchableSelectOption } from '../components/ui/
 import { TooltipSimple } from '../components/ui/tooltip';
 import { toast } from 'react-toastify';
 import { generateCustomerDuesPdf } from '../utils/customerDuesPdf';
-import { generateMaterialProductionPdf, generateGarmentProductionPdf, matchProductionStage, getProductionStageConfig, buildProductionExportFilename } from '../utils/reportPdf';
+import { generateMaterialProductionPdf, generateGarmentProductionPdf, matchProductionStage, getProductionStageConfig, buildProductionExportFilename, buildUnifiedAllStagesRows } from '../utils/reportPdf';
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import { getRoleBadgeStyle } from './InvoicesPage';
 import { formatQty } from '../lib/utils';
@@ -265,6 +265,10 @@ export const ReportsPage: React.FC = () => {
   const isFinishingStage = useMemo(() => {
     const norm = String(productionStageFilter || '').toUpperCase().trim();
     return norm === 'FINISHING / PACKING' || norm === 'FINISHING' || norm === 'PACKING';
+  }, [productionStageFilter]);
+  const isAllStages = useMemo(() => {
+    const norm = String(productionStageFilter || '').toUpperCase().trim();
+    return !norm || norm === 'ALL' || norm === 'ALL STAGES';
   }, [productionStageFilter]);
 
   // Single authoritative URL query parameter sync across all report modules & filters.
@@ -890,12 +894,15 @@ export const ReportsPage: React.FC = () => {
       if (isFinishingStage && Array.isArray(reportData?.finishingItems)) {
         return reportData.finishingItems;
       }
+      if (isAllStages && Array.isArray(reportData?.finishingItems)) {
+        return buildUnifiedAllStagesRows(reportData?.tableItems || [], reportData.finishingItems);
+      }
       if (reportData?.tableItems) {
         return reportData.tableItems || [];
       }
     }
     return reportData?.tableItems || [];
-  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage]);
+  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage, isAllStages]);
 
   /**
    * Exports Garment Production Report to CSV using the active stage's dynamic columns
@@ -955,13 +962,19 @@ export const ReportsPage: React.FC = () => {
           return `"${val}"`;
         }).join(',')
       );
+      const batchOnlyItems = items.filter((r: any) => r?.rowType !== 'FINISHING');
+      const finishingOnlyItems = items.filter((r: any) => r?.rowType === 'FINISHING');
       const totalsRow = cols.map((col, idx) => {
         if (idx === 0) return '"TOTAL"';
         if (col.isNumeric && col.getNumericValue) {
-          const sum = items.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
+          const sum = batchOnlyItems.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
           return `"${formatQty(sum)} ${col.unit || ''}".trim()`;
         }
-        if (col.key === 'status') return `"${items.length} Batches"`;
+        if (col.key === 'status') {
+          return finishingOnlyItems.length > 0
+            ? `"${batchOnlyItems.length} Batches • ${finishingOnlyItems.length} Fin."`
+            : `"${batchOnlyItems.length} Batches"`;
+        }
         return '""';
       }).join(',');
 
@@ -1129,19 +1142,21 @@ export const ReportsPage: React.FC = () => {
       (productionStageFilter && productionStageFilter !== 'ALL STAGES' && productionStageFilter !== 'ALL') ||
       Boolean(searchQuery.trim());
 
-    const totalBatches = isSubsetFiltered ? rows.length : (summary.totalBatches ?? rows.length);
+    const batchRows = rows.filter((r) => r?.rowType !== 'FINISHING');
+    const finishingRows = rows.filter((r) => r?.rowType === 'FINISHING');
+    const totalBatches = isSubsetFiltered ? batchRows.length : (summary.totalBatches ?? batchRows.length);
 
-    // Compute from filteredRows when stage/viewMode/search filtered so KPIs reconcile 1-to-1 with table & totals footer
+    // Compute from batchRows when stage/viewMode/search filtered so KPIs reconcile 1-to-1 with table & totals footer
     const totalCutPieces = (!isSubsetFiltered && summary.totalCutPieces !== undefined)
       ? Number(summary.totalCutPieces)
-      : rows.reduce((sum, row) => {
+      : batchRows.reduce((sum, row) => {
           const cut = Number(row.cutQtyYards ?? row.cutQty ?? row.totalCutUnits ?? 0);
           return sum + cut;
         }, 0);
 
     const inSewingWip = (!isSubsetFiltered && summary.inSewingWip !== undefined)
       ? Number(summary.inSewingWip)
-      : rows.reduce((sum, row) => {
+      : batchRows.reduce((sum, row) => {
           if (row.status === 'CANCELLED' || row.status === 'COMPLETED' || row.isStockSynced) return sum;
           if (row.lineWipQty !== undefined) return sum + Number(row.lineWipQty || 0);
           const intake = Number(row.lineIntakeQty ?? row.lineSentQty ?? 0);
@@ -1152,13 +1167,13 @@ export const ReportsPage: React.FC = () => {
 
     const totalLineIntake = (!isSubsetFiltered && summary.totalLineIntake !== undefined)
       ? Number(summary.totalLineIntake)
-      : rows.reduce((sum, row) => sum + Number(row.lineIntakeQty ?? row.lineSentQty ?? 0), 0);
+      : batchRows.reduce((sum, row) => sum + Number(row.lineIntakeQty ?? row.lineSentQty ?? 0), 0);
 
     const totalSewnOutput = (!isSubsetFiltered && summary.totalSewnOutput !== undefined)
       ? Number(summary.totalSewnOutput)
-      : rows.reduce((sum, row) => sum + Number(row.sewnQty || 0), 0);
+      : batchRows.reduce((sum, row) => sum + Number(row.sewnQty || 0), 0);
 
-    const totalWashReadyOnLine = rows.reduce((sum, row) => {
+    const totalWashReadyOnLine = batchRows.reduce((sum, row) => {
       const hasLineWip = row.lineWipQty !== undefined
         ? Number(row.lineWipQty || 0) > 0
         : (row.status !== 'CANCELLED' && row.status !== 'COMPLETED' && !row.isStockSynced && Math.max(0, Math.max(Number(row.lineIntakeQty ?? row.lineSentQty ?? 0), Number(row.sewnQty || 0)) - Number(row.sentToWashQty || 0)) > 0);
@@ -1170,7 +1185,7 @@ export const ReportsPage: React.FC = () => {
 
     const unsewnOnLine = Math.max(0, inSewingWip - totalWashReadyOnLine);
 
-    const totalWashReady = rows.reduce((sum, row) => {
+    const totalWashReady = batchRows.reduce((sum, row) => {
       const sewn = Number(row.sewnQty || 0);
       const sentWash = Number(row.sentToWashQty || 0);
       return sum + Number(row.washReadyQty ?? Math.max(0, sewn - sentWash));
@@ -1178,15 +1193,25 @@ export const ReportsPage: React.FC = () => {
 
     const inWashTotal = (!isSubsetFiltered && summary.inWashTotal !== undefined)
       ? Number(summary.inWashTotal)
-      : rows.reduce((sum, row) => {
+      : batchRows.reduce((sum, row) => {
           const sentWash = Number(row.sentToWashQty || 0);
           const washed = Number(row.washedQty || 0);
           return sum + sentWash + washed;
         }, 0);
 
-    const ironedAndPacked = (!isSubsetFiltered && summary.ironedAndPacked !== undefined)
+    const allStagesIronedQty = isAllStages
+      ? finishingRows.reduce((sum, r) => sum + Number(r.ironedQty || 0), 0)
+      : 0;
+    const allStagesPackedQty = isAllStages
+      ? finishingRows.reduce((sum, r) => sum + Number(r.packedQty || 0), 0)
+      : 0;
+    const ironedAndPacked = isAllStages
+      ? (Array.isArray(reportData?.finishingItems)
+          ? allStagesIronedQty + allStagesPackedQty
+          : Number(summary.ironedAndPacked ?? summary.completedQuantity ?? 0))
+      : !isSubsetFiltered && summary.ironedAndPacked !== undefined
       ? Number(summary.ironedAndPacked)
-      : rows.reduce((sum, row) => {
+      : batchRows.reduce((sum, row) => {
           const logged = Array.isArray(row.finishLogs) && row.finishLogs.length > 0
             ? row.finishLogs.reduce((acc: number, f: any) => acc + (Number(f.quantityFinished) || 0), 0)
             : 0;
@@ -1198,7 +1223,7 @@ export const ReportsPage: React.FC = () => {
 
     const fullyFinishedSynced = (!isSubsetFiltered && summary.fullyFinishedSynced !== undefined)
       ? Number(summary.fullyFinishedSynced)
-      : rows.reduce((sum, row) => {
+      : batchRows.reduce((sum, row) => {
           const isSynced = Boolean(row.isStockSynced) && row.status !== 'CANCELLED';
           const finished = Number(row.completedQty || 0) > 0 ? Number(row.completedQty) : Number(row.washedQty || 0);
           return isSynced ? sum + finished : sum;
@@ -1207,7 +1232,7 @@ export const ReportsPage: React.FC = () => {
     // Overall Finished & WIP backwards-compatibility metrics
     const completedQuantity = ironedAndPacked;
 
-    const currentWip = rows.reduce((sum, row) => {
+    const currentWip = batchRows.reduce((sum, row) => {
       if (row.status !== 'CANCELLED' && row.status !== 'COMPLETED') {
         const cut = Number(row.cutQty > 0 ? row.cutQty : (row.totalCutUnits ?? row.targetQuantity ?? 0));
         const done = Number(row.completedQty || 0) > 0 ? Number(row.completedQty) : Number(row.washedQty || 0);
@@ -1216,7 +1241,7 @@ export const ReportsPage: React.FC = () => {
       return sum;
     }, 0);
 
-    const pendingStockSync = rows.reduce((sum, row) => {
+    const pendingStockSync = batchRows.reduce((sum, row) => {
       const finished = Number(row.completedQty || 0) > 0 ? Number(row.completedQty) : Number(row.washedQty || 0);
       const isCompleted = row.status !== 'CANCELLED' && (finished > 0 || row.status === 'COMPLETED');
       return (!row.isStockSynced && isCompleted) ? sum + finished : sum;
@@ -1234,6 +1259,12 @@ export const ReportsPage: React.FC = () => {
       totalWashReady: Math.round(totalWashReady * 100) / 100,
       inWashTotal: Math.round(inWashTotal * 100) / 100,
       ironedAndPacked: Math.round(ironedAndPacked * 100) / 100,
+      totalIronedQty: isAllStages
+        ? (Array.isArray(reportData?.finishingItems) ? allStagesIronedQty : Number(summary.totalIronedQty || 0))
+        : 0,
+      totalPackedQty: isAllStages
+        ? (Array.isArray(reportData?.finishingItems) ? allStagesPackedQty : Number(summary.totalPackedQty || 0))
+        : 0,
       fullyFinishedSynced: Math.round(fullyFinishedSynced * 100) / 100,
       // Backwards-compatibility properties
       totalMaterialsCut: Math.round(totalCutPieces * 100) / 100,
@@ -1242,7 +1273,7 @@ export const ReportsPage: React.FC = () => {
       syncedToInventory: Math.round(fullyFinishedSynced * 100) / 100,
       currentWip: Math.round(inSewingWip * 100) / 100,
     };
-  }, [activeModule, filteredRows, summary, productionViewMode, productionStageFilter, searchQuery]);
+  }, [activeModule, filteredRows, summary, productionViewMode, productionStageFilter, searchQuery, isFinishingStage, isAllStages, reportData]);
 
   useEffect(() => {
     if (currentPage > totalPages) {
@@ -2291,7 +2322,7 @@ export const ReportsPage: React.FC = () => {
                     {formatQty(productionKPIs?.ironedAndPacked ?? summary.ironedAndPacked ?? summary.completedQuantity ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {isFinishingStage
+                    {(isFinishingStage || isAllStages) && (productionKPIs?.ironedAndPacked ?? 0) > 0
                       ? `Ironed: ${formatQty(productionKPIs?.totalIronedQty ?? 0)} • Packed: ${formatQty(productionKPIs?.totalPackedQty ?? 0)}`
                       : 'Quality checked & packed'}
                   </p>
@@ -2713,7 +2744,7 @@ export const ReportsPage: React.FC = () => {
                   }
 
                   if (activeModule === 'production') {
-                    if (isFinishingStage) {
+                    if (isFinishingStage || row.rowType === 'FINISHING') {
                       const actType = String(row.actionType || 'IRON').toUpperCase();
                       const isPack = actType === 'PACK';
                       return (
@@ -2722,16 +2753,23 @@ export const ReportsPage: React.FC = () => {
                           className="p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-xs space-y-2.5 text-xs select-none"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <Badge
-                              variant="outline"
-                              className={`text-[10px] px-2 py-0.5 font-bold ${
-                                isPack
-                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                                  : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-300 dark:border-blue-800'
-                              }`}
-                            >
-                              {actType}
-                            </Badge>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {row.rowType === 'FINISHING' && (
+                                <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                  FINISHING
+                                </span>
+                              )}
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] px-2 py-0.5 font-bold ${
+                                  isPack
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                                    : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-300 dark:border-blue-800'
+                                }`}
+                              >
+                                {row.rowType === 'FINISHING' ? `FIN • ${actType}` : actType}
+                              </Badge>
+                            </div>
                             <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono shrink-0">
                               <Calendar className="size-3" />
                               <span>{row.dateDisplay || String(row.date || '').slice(0, 10)}</span>
@@ -3068,13 +3106,13 @@ export const ReportsPage: React.FC = () => {
                         <tr
                           key={idx}
                           onClick={() => {
-                            if (activeModule === 'production' && !isFinishingStage) {
+                            if (activeModule === 'production' && !isFinishingStage && row.rowType !== 'FINISHING') {
                               setSelectedProductionBatch(row);
                               setIsProductionBatchModalOpen(true);
                             }
                           }}
                           className={`transition-colors ${
-                            activeModule === 'production' && !isFinishingStage
+                            activeModule === 'production' && !isFinishingStage && row.rowType !== 'FINISHING'
                               ? 'cursor-pointer hover:bg-slate-100/90 dark:hover:bg-zinc-800/90 group/prod'
                               : 'hover:bg-blue-50/50 dark:hover:bg-zinc-800/50'
                           } ${
@@ -3259,6 +3297,15 @@ export const ReportsPage: React.FC = () => {
                               {productionStageConfig.columns.map((col) => {
                                 const val = col.getValue(row);
                                 if (col.key === 'cuttingNo') {
+                                  if (row.rowType === 'FINISHING') {
+                                    return (
+                                      <td key={col.key} className="py-2.5 px-3 font-mono whitespace-nowrap">
+                                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px] font-semibold text-slate-600 dark:text-zinc-300">
+                                          FINISHING
+                                        </span>
+                                      </td>
+                                    );
+                                  }
                                   return (
                                     <td key={col.key} className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">
                                       <div className="flex items-center gap-1.5">
@@ -3301,7 +3348,7 @@ export const ReportsPage: React.FC = () => {
                                         )}
                                         <div className="min-w-0">
                                           <span className="font-semibold text-slate-900 dark:text-white block">{row.productName || val}</span>
-                                          {isFinishingStage && row.sku && (
+                                          {(isFinishingStage || row.rowType === 'FINISHING') && row.sku && (
                                             <span className="text-[11px] text-slate-400 dark:text-zinc-500 font-mono block">
                                               SKU: {row.sku}
                                             </span>
@@ -3330,6 +3377,24 @@ export const ReportsPage: React.FC = () => {
                                   );
                                 }
                                 if (col.key === 'status') {
+                                  if (row.rowType === 'FINISHING') {
+                                    const actUpper = String(row.actionType || 'IRON').toUpperCase();
+                                    const isPack = actUpper === 'PACK';
+                                    return (
+                                      <td key={col.key} className="py-2.5 px-3 text-center whitespace-nowrap">
+                                        <Badge
+                                          variant="outline"
+                                          className={`text-[10px] font-semibold ${
+                                            isPack
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                                              : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                                          }`}
+                                        >
+                                          FIN • {actUpper}
+                                        </Badge>
+                                      </td>
+                                    );
+                                  }
                                   return (
                                     <td key={col.key} className="py-2.5 px-3 text-center whitespace-nowrap">
                                       <Badge
@@ -3484,7 +3549,13 @@ export const ReportsPage: React.FC = () => {
                     })
                   )}
                 </tbody>
-                {activeModule === 'production' && filteredRows.length > 0 && (
+                {activeModule === 'production' && filteredRows.length > 0 && (() => {
+                  const batchOnlyRows = filteredRows.filter((r: any) => r?.rowType !== 'FINISHING');
+                  const finOnlyRows = filteredRows.filter((r: any) => r?.rowType === 'FINISHING');
+                  const finIronSum = finOnlyRows.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
+                  const finPackSum = finOnlyRows.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
+
+                  return (
                   <tfoot>
                     <tr className={`border-t-2 font-bold text-xs ${dark ? 'border-zinc-700 bg-zinc-900/90 text-zinc-100' : 'border-slate-300 bg-slate-50 text-slate-900'}`}>
                       {productionStageConfig.columns.map((col, idx) => {
@@ -3496,7 +3567,20 @@ export const ReportsPage: React.FC = () => {
                           );
                         }
                         if (col.isNumeric && col.getNumericValue) {
-                          const colSum = filteredRows.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
+                          const colSum = batchOnlyRows.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
+                          if (isAllStages && col.key === 'finishedQty' && finOnlyRows.length > 0) {
+                            return (
+                              <td
+                                key={col.key}
+                                className="py-2.5 px-3 font-mono font-bold whitespace-nowrap text-center"
+                              >
+                                <div>{formatQty(colSum)} Synced</div>
+                                <div className="text-[10px] font-medium text-slate-500 dark:text-zinc-400">
+                                  Iron: {formatQty(finIronSum)} • Pack: {formatQty(finPackSum)}
+                                </div>
+                              </td>
+                            );
+                          }
                           return (
                             <td
                               key={col.key}
@@ -3510,8 +3594,10 @@ export const ReportsPage: React.FC = () => {
                         }
                         if (col.key === 'status') {
                           return (
-                            <td key={col.key} className="py-2.5 px-3 text-center font-mono">
-                              {filteredRows.length} Batches
+                            <td key={col.key} className="py-2.5 px-3 text-center font-mono whitespace-nowrap">
+                              {finOnlyRows.length > 0
+                                ? `${batchOnlyRows.length} Batches • ${finOnlyRows.length} Fin.`
+                                : `${batchOnlyRows.length} Batches`}
                             </td>
                           );
                         }
@@ -3526,7 +3612,8 @@ export const ReportsPage: React.FC = () => {
                       })}
                     </tr>
                   </tfoot>
-                )}
+                  );
+                })()}
               </table>
             </div>
 
