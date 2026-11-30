@@ -964,9 +964,14 @@ export const ReportsPage: React.FC = () => {
       );
       const batchOnlyItems = items.filter((r: any) => r?.rowType !== 'FINISHING');
       const finishingOnlyItems = items.filter((r: any) => r?.rowType === 'FINISHING');
+      const finIronCsvSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
+      const finPackCsvSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
       const totalsRow = cols.map((col, idx) => {
         if (idx === 0) return '"TOTAL"';
         if (col.isNumeric && col.getNumericValue) {
+          if (isAllStages && col.key === 'finishedQty') {
+            return `"Ironed: ${finIronCsvSum} | Packed: ${finPackCsvSum}"`;
+          }
           const sum = batchOnlyItems.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
           return `"${formatQty(sum)} ${col.unit || ''}".trim()`;
         }
@@ -2312,36 +2317,28 @@ export const ReportsPage: React.FC = () => {
                   <p className="text-[11px] text-slate-400 mt-1">Wet Processing Pipeline</p>
                 </div>
 
-                {/* Stage 5: Ironing & Packing */}
+                {/* Stage 5: Total Ironed */}
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Ironed &amp; Packed</p>
-                    <PackageCheck className="w-3.5 h-3.5 text-emerald-500" />
-                  </div>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
-                    {formatQty(productionKPIs?.ironedAndPacked ?? summary.ironedAndPacked ?? summary.completedQuantity ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {(isFinishingStage || isAllStages) && (productionKPIs?.ironedAndPacked ?? 0) > 0
-                      ? `Ironed: ${formatQty(productionKPIs?.totalIronedQty ?? 0)} • Packed: ${formatQty(productionKPIs?.totalPackedQty ?? 0)}`
-                      : 'Quality checked & packed'}
-                  </p>
-                </div>
-
-                {/* Stage 6: Finished Inventory - Fully Finished / Synced */}
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Fully Finished / Synced</p>
-                    <Package className="w-3.5 h-3.5 text-blue-500" />
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Ironed</p>
+                    <PackageCheck className="w-3.5 h-3.5 text-blue-500" />
                   </div>
                   <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono">
-                    {formatQty(productionKPIs?.fullyFinishedSynced ?? summary.fullyFinishedSynced ?? summary.syncedToInventory ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
+                    {formatQty(productionKPIs?.totalIronedQty ?? summary.totalIronedQty ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
                   </p>
-                  <p className="text-[11px] text-purple-500/80 mt-1">
-                    {(productionKPIs?.pendingStockSync ?? summary.pendingStockSync ?? 0) > 0
-                      ? `${formatQty(productionKPIs?.pendingStockSync ?? summary.pendingStockSync)} Pcs Pending Sync`
-                      : 'Confirmed In Warehouse'}
+                  <p className="text-[11px] text-slate-400 mt-1">Garments pressed &amp; ironed</p>
+                </div>
+
+                {/* Stage 6: Total Packed */}
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Packed</p>
+                    <Package className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
+                    {formatQty(productionKPIs?.totalPackedQty ?? summary.totalPackedQty ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
                   </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Final packed output</p>
                 </div>
               </>
             )}
@@ -3567,20 +3564,24 @@ export const ReportsPage: React.FC = () => {
                           );
                         }
                         if (col.isNumeric && col.getNumericValue) {
-                          const colSum = batchOnlyRows.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
-                          if (isAllStages && col.key === 'finishedQty' && finOnlyRows.length > 0) {
+                          if (isAllStages && col.key === 'finishedQty') {
                             return (
                               <td
                                 key={col.key}
                                 className="py-2.5 px-3 font-mono font-bold whitespace-nowrap text-center"
                               >
-                                <div>{formatQty(colSum)} Synced</div>
-                                <div className="text-[10px] font-medium text-slate-500 dark:text-zinc-400">
-                                  Iron: {formatQty(finIronSum)} • Pack: {formatQty(finPackSum)}
+                                <div className="flex flex-col items-center leading-tight">
+                                  <span className="text-blue-600 dark:text-blue-400">
+                                    Ironed: {finIronSum.toLocaleString('en-LK')}
+                                  </span>
+                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                    Packed: {finPackSum.toLocaleString('en-LK')}
+                                  </span>
                                 </div>
                               </td>
                             );
                           }
+                          const colSum = batchOnlyRows.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
                           return (
                             <td
                               key={col.key}

@@ -413,34 +413,28 @@ export const GarmentProductionReport: React.FC<GarmentProductionReportProps> = (
           <p className="text-[11px] text-slate-400 mt-1">Wet Processing pipeline</p>
         </div>
 
-        {/* Stage 5: Ironed & Packed */}
+        {/* Stage 5: Total Ironed */}
         <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Ironed &amp; Packed</p>
-            <PackageCheck className="w-3.5 h-3.5 text-emerald-500" />
-          </div>
-          <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
-            {formatQty(kpis.ironedAndPacked)} <span className="text-xs font-medium text-slate-500">Pcs</span>
-          </p>
-          <p className="text-[11px] text-slate-400 mt-1">
-            {kpis.ironedAndPacked > 0 && (kpis.totalIronedQty > 0 || kpis.totalPackedQty > 0)
-              ? `Ironed: ${formatQty(kpis.totalIronedQty)} • Packed: ${formatQty(kpis.totalPackedQty)}`
-              : 'Quality checked & packed'}
-          </p>
-        </div>
-
-        {/* Stage 6: Fully Finished / Synced */}
-        <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Fully Finished / Synced</p>
-            <Package className="w-3.5 h-3.5 text-blue-500" />
+            <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Ironed</p>
+            <PackageCheck className="w-3.5 h-3.5 text-blue-500" />
           </div>
           <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono">
-            {formatQty(kpis.fullyFinishedSynced)} <span className="text-xs font-medium text-slate-500">Pcs</span>
+            {formatQty(kpis.totalIronedQty)} <span className="text-xs font-medium text-slate-500">Pcs</span>
           </p>
-          <p className="text-[11px] text-purple-500/80 mt-1">
-            {kpis.pendingStockSync > 0 ? `${formatQty(kpis.pendingStockSync)} Pcs Pending Sync` : 'Confirmed In Warehouse'}
+          <p className="text-[11px] text-slate-400 mt-1">Garments pressed &amp; ironed</p>
+        </div>
+
+        {/* Stage 6: Total Packed */}
+        <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Packed</p>
+            <Package className="w-3.5 h-3.5 text-emerald-500" />
+          </div>
+          <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
+            {formatQty(kpis.totalPackedQty)} <span className="text-xs font-medium text-slate-500">Pcs</span>
           </p>
+          <p className="text-[11px] text-slate-400 mt-1">Final packed output</p>
         </div>
       </div>
 

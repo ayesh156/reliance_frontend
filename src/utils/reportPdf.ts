@@ -1176,16 +1176,19 @@ export function getProductionStageConfig(stageFilter?: string): {
       },
       {
         key: 'finishedQty',
-        header: 'Finished / Synced (Pcs)',
-        pdfHeader: 'FIN / SYNC',
+        header: 'Finishing (Pcs)',
+        pdfHeader: 'FINISHING',
         unit: 'Pcs',
         align: 'center',
         isNumeric: true,
         pdfWidth: 52,
-        getValue: (r) =>
-          r.rowType === 'FINISHING'
-            ? formatAmountNum(Number(r.quantity ?? r.finishedQty ?? 0))
-            : formatAmountNum(resolveFinishedQty(r)),
+        getValue: (r) => {
+          if (r.rowType === 'FINISHING') {
+            return formatAmountNum(Number(r.quantity ?? r.finishedQty ?? 0));
+          }
+          const finVal = resolveFinishedQty(r);
+          return finVal > 0 ? formatAmountNum(finVal) : '—';
+        },
         getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : resolveFinishedQty(r)),
       },
       colStatus,
@@ -1653,15 +1656,8 @@ export async function generateGarmentProductionPdf(
     { label: card2Label, value: `${formatAmountNum(card2Value)} Pcs` },
     { label: card3Label, value: `${formatAmountNum(card3Value)} Pcs` },
     { label: '4. IN WASH / WASHED', value: `${formatAmountNum(inWashTotal)} Pcs` },
-    {
-      label: '5. IRONED & PACKED',
-      value: `${formatAmountNum(ironedAndPacked)} Pcs`,
-      sub:
-        isAllStagesPdf && ironedAndPacked > 0
-          ? `Ironed: ${totalIronedForCard.toLocaleString('en-LK')} • Packed: ${totalPackedForCard.toLocaleString('en-LK')}`
-          : undefined,
-    },
-    { label: '6. FINISHED / SYNCED', value: `${formatAmountNum(fullyFinishedSynced)} Pcs` },
+    { label: '5. TOTAL IRONED', value: `${totalIronedForCard.toLocaleString('en-LK')} Pcs` },
+    { label: '6. TOTAL PACKED', value: `${totalPackedForCard.toLocaleString('en-LK')} Pcs` },
   ];
 
   const cardGap = 8;
@@ -1717,9 +1713,9 @@ export async function generateGarmentProductionPdf(
     }
     if (col.isNumeric && col.getNumericValue) {
       const colSum = batchOnlyRows.reduce((acc, r) => acc + col.getNumericValue!(r), 0);
-      if (isAllStagesPdf && col.key === 'finishedQty' && finishingOnlyRows.length > 0) {
+      if (isAllStagesPdf && col.key === 'finishedQty') {
         return {
-          content: `${formatAmountNum(colSum)} Synced\nIron: ${finIronSum.toLocaleString('en-LK')} • Pack: ${finPackSum.toLocaleString('en-LK')}`,
+          content: `Ironed: ${finIronSum.toLocaleString('en-LK')}\nPacked: ${finPackSum.toLocaleString('en-LK')}`,
           styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const },
         };
       }
