@@ -1,13 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../ui/table';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { get, del } from '../../lib/api';
+import { get, post, del } from '../../lib/api';
 import { toast } from 'react-toastify';
 import { DatePicker } from '../ui/date-picker';
 import { useTheme } from '../../contexts/ThemeContext';
+import {
+  generateMaterialAuditPdf,
+  exportMaterialAuditCsv,
+  type MaterialAuditSummary,
+} from '../../utils/reportPdf';
+import { formatColomboDateTime } from '../../utils/dateUtils';
+import { formatQty2 } from '../../lib/utils';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -37,6 +44,13 @@ import {
   Edit2,
   Trash2,
   MoreVertical,
+  FileDown,
+  FileSpreadsheet,
+  RefreshCw,
+  PackagePlus,
+  SlidersHorizontal,
+  AlertTriangle,
+  Plus,
 } from 'lucide-react';
 import type { RawMaterialItem } from '../../pages/RawMaterialItemsPage';
 import { MaterialStockActionModal } from './MaterialStockActionModal';
@@ -49,7 +63,18 @@ interface MovementRecord {
   previousStock: number;
   newStock: number;
   reference: string | null;
+  referenceCode?: string;
+  itemDescription?: string;
+  piecesCut?: number | null;
+  eventDate?: string;
   createdAt: string;
+  unit?: string;
+}
+
+interface MovementsApiResponse {
+  movements: MovementRecord[];
+  summary: MaterialAuditSummary;
+  item?: RawMaterialItem;
 }
 
 interface MaterialMovementHistoryModalProps {
@@ -78,9 +103,28 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       setCurrentAvailableStock(material.currentStock);
     }
   }, [material]);
-  // Master records array fetched directly from backend
+  // Master records array and summary fetched from backend
   const [allMovements, setAllMovements] = useState<MovementRecord[]>([]);
+  const [summary, setSummary] = useState<MaterialAuditSummary>({
+    totalIn: 0,
+    totalOut: 0,
+    totalScrapReturned: 0,
+    totalPiecesCut: 0,
+    netChange: 0,
+    currentStock: material?.currentStock || 0,
+    unit: material?.unit || 'YARDS',
+  });
   const [loading, setLoading] = useState<boolean>(true);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
+  const [reconcileConfirmOpen, setReconcileConfirmOpen] = useState<boolean>(false);
+  const [isReconciling, setIsReconciling] = useState<boolean>(false);
+
+  // Opening / Adjustment Stock dialog states
+  const [openingModalOpen, setOpeningModalOpen] = useState<boolean>(false);
+  const [openingQty, setOpeningQty] = useState<string>('');
+  const [openingDate, setOpeningDate] = useState<string>('');
+  const [openingReason, setOpeningReason] = useState<string>('Opening Stock / Pre-System Balance Adjustment');
+  const [isSubmittingOpening, setIsSubmittingOpening] = useState<boolean>(false);
 
   // Form input states
   const [startDate, setStartDate] = useState<string>('');
@@ -139,8 +183,11 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   const MOVEMENT_TYPE_OPTIONS = [
     { value: 'ALL', label: 'All Types' },
+    { value: 'STOCK_IN', label: 'Stock In (PO)' },
     { value: 'PRODUCTION_USE', label: 'Production Use' },
     { value: 'SCRAP_RETURN', label: 'Scrap Return' },
+    { value: 'DAMAGE_WASTE', label: 'Damage / Waste' },
+    { value: 'AUDIT_ADJUST', label: 'Audit Adjust' },
   ];
 
   // Fetch all movements once when modal opens
@@ -151,26 +198,51 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       setFilterType('ALL');
       setActiveFilters({ startDate: '', endDate: '', filterType: 'ALL' });
       setPage(1);
-      fetchAllMovements(material.id);
+      fetchAllMovements(material.id, { startDate: '', endDate: '', filterType: 'ALL' });
     }
   }, [isOpen, material?.id]);
 
-  const fetchAllMovements = async (itemId: number) => {
+  /**
+   * Fetches enriched stock movements and KPI summary from the backend,
+   * optionally scoped to Asia/Colombo (+05:30) date-range and movementType filters.
+   */
+  const fetchAllMovements = async (
+    itemId: number,
+    filters: { startDate?: string; endDate?: string; filterType?: string } = activeFilters
+  ) => {
     try {
       setLoading(true);
-      // Fetch reconciled movements list
-      const data = await get<MovementRecord[]>(`/raw-material-items/${itemId}/movements`);
-      const list = Array.isArray(data) ? data : [];
-      setAllMovements(list);
+      const params = new URLSearchParams();
+      if (filters.startDate) params.set('startDate', filters.startDate);
+      if (filters.endDate) params.set('endDate', filters.endDate);
+      if (filters.filterType && filters.filterType !== 'ALL') {
+        params.set('movementType', filters.filterType);
+      }
+      const qs = params.toString();
+      const data = await get<MovementsApiResponse | MovementRecord[]>(
+        `/raw-material-items/${itemId}/movements${qs ? `?${qs}` : ''}`
+      );
 
-      // ⭐ Table එකෙහි ඉහළින්ම ඇති නවතම record එකේ newStock එක නිවැරදි Available Stock එකයි
-      if (list.length > 0) {
-        setCurrentAvailableStock(list[0].newStock);
+      if (Array.isArray(data)) {
+        setAllMovements(data);
+        if (data.length > 0) {
+          setCurrentAvailableStock(data[0].newStock);
+        } else {
+          refreshCurrentStockBalance(itemId);
+        }
       } else {
-        refreshCurrentStockBalance(itemId);
+        const list = Array.isArray(data?.movements) ? data.movements : [];
+        setAllMovements(list);
+        if (data?.summary) {
+          setSummary(data.summary);
+          setCurrentAvailableStock(data.summary.currentStock);
+        } else if (list.length > 0) {
+          setCurrentAvailableStock(list[0].newStock);
+        } else {
+          refreshCurrentStockBalance(itemId);
+        }
       }
 
-      // Main Inventory Table එකද Auto-Reconciliation එකෙන් පසු අලුත් කිරීම
       onSuccess?.();
     } catch (err: any) {
       toast.error(err.message || 'Failed to load movement records');
@@ -180,18 +252,142 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
     }
   };
 
+  /**
+   * Triggers idempotent backend ledger reconciliation (backfills missing PO STOCK_INs,
+   * removes duplicate PRODUCTION_USE rows, and replays running balances >= 0).
+   */
+  const handleReconcileLedger = async () => {
+    if (!material) return;
+    try {
+      setIsReconciling(true);
+      const res = await post<{
+        insertedPurchasesCount: number;
+        insertedCutsCount?: number;
+        removedDuplicatesCount: number;
+        finalStock: number;
+      }>(`/raw-material-items/${material.id}/reconcile-ledger`, {});
+
+      toast.success(
+        `Ledger reconciled: +${res.insertedPurchasesCount} purchase(s) restored, +${res.insertedCutsCount || 0} cut(s) synced, ${res.removedDuplicatesCount} duplicate(s) removed. Current Stock: ${res.finalStock} ${material.unit}`
+      );
+      setReconcileConfirmOpen(false);
+      await fetchAllMovements(material.id, activeFilters);
+      onSuccess?.();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to reconcile ledger');
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
+  /**
+   * Opens the Opening Stock / Balance Adjustment dialog, pre-filling any active deficit.
+   */
+  const handleOpenOpeningModal = () => {
+    const deficit = summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0);
+    setOpeningQty(deficit > 0 ? String(deficit) : '');
+    setOpeningDate(new Date().toISOString().split('T')[0]);
+    setOpeningReason('Opening Stock / Pre-System Balance Adjustment');
+    setOpeningModalOpen(true);
+  };
+
+  /**
+   * Submits a positive Opening Stock / Balance Adjustment to the backend and refreshes the ledger.
+   */
+  const handleSubmitOpeningStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!material) return;
+    const qty = parseFloat(openingQty);
+    if (isNaN(qty) || qty <= 0) {
+      toast.error('Please enter a positive adjustment quantity');
+      return;
+    }
+
+    try {
+      setIsSubmittingOpening(true);
+      const res = await post<{ finalStock: number }>(
+        `/raw-material-items/${material.id}/opening-stock`,
+        {
+          quantity: qty,
+          eventDate: openingDate || undefined,
+          reason: openingReason.trim() || 'Opening Stock / Pre-System Balance Adjustment',
+        }
+      );
+      toast.success(
+        `Opening / Adjustment stock (+${qty} ${material.unit}) recorded. Balance: ${res.finalStock} ${material.unit}`
+      );
+      setOpeningModalOpen(false);
+      await fetchAllMovements(material.id, activeFilters);
+      onSuccess?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to record opening stock adjustment');
+    } finally {
+      setIsSubmittingOpening(false);
+    }
+  };
+
+  /**
+   * Downloads the corporate A4 PDF Material Audit & Usage Report for the active filter range.
+   */
+  const handleDownloadPdf = async () => {
+    if (!material) return;
+    try {
+      setIsExportingPdf(true);
+      await generateMaterialAuditPdf(
+        {
+          id: material.id,
+          name: material.name,
+          code: material.code,
+          unit: material.unit,
+          currentStock: currentAvailableStock,
+        },
+        filteredMovements,
+        {
+          ...summary,
+          currentStock: currentAvailableStock,
+          unit: material.unit,
+        },
+        activeFilters
+      );
+      toast.success('Material Audit PDF downloaded');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate PDF report');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  /**
+   * Exports the active filtered audit rows to a UTF-8 CSV file.
+   */
+  const handleExportCsv = () => {
+    if (!material) return;
+    exportMaterialAuditCsv(
+      {
+        id: material.id,
+        name: material.name,
+        code: material.code,
+        unit: material.unit,
+        currentStock: currentAvailableStock,
+      },
+      filteredMovements,
+      activeFilters
+    );
+    toast.success('Material Audit CSV exported');
+  };
+
   // Safe filter submission preventing page reload
   const handleApplyFilter = (e?: React.MouseEvent) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
-    setActiveFilters({
-      startDate,
-      endDate,
-      filterType,
-    });
+    const nextFilters = { startDate, endDate, filterType };
+    setActiveFilters(nextFilters);
     setPage(1);
+    if (material) {
+      fetchAllMovements(material.id, nextFilters);
+    }
   };
 
   // Reset filters back to initial state
@@ -200,40 +396,19 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       e.preventDefault();
       e.stopPropagation();
     }
+    const reset = { startDate: '', endDate: '', filterType: 'ALL' };
     setStartDate('');
     setEndDate('');
     setFilterType('ALL');
-    setActiveFilters({
-      startDate: '',
-      endDate: '',
-      filterType: 'ALL',
-    });
+    setActiveFilters(reset);
     setPage(1);
+    if (material) {
+      fetchAllMovements(material.id, reset);
+    }
   };
 
-  // Perform client-side filtering
-  const filteredMovements = React.useMemo(() => {
-    return allMovements.filter((m) => {
-      if (activeFilters.filterType !== 'ALL' && m.movementType !== activeFilters.filterType) {
-        return false;
-      }
-
-      const itemDate = new Date(m.createdAt);
-      if (activeFilters.startDate) {
-        const start = new Date(activeFilters.startDate);
-        start.setHours(0, 0, 0, 0);
-        if (itemDate < start) return false;
-      }
-
-      if (activeFilters.endDate) {
-        const end = new Date(activeFilters.endDate);
-        end.setHours(23, 59, 59, 999);
-        if (itemDate > end) return false;
-      }
-
-      return true;
-    });
-  }, [allMovements, activeFilters]);
+  // Client-side mirror of active list (already filtered by backend, kept for instant reactivity)
+  const filteredMovements = allMovements;
 
   // Compute pagination
   const totalCount = filteredMovements.length;
@@ -249,6 +424,12 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   const renderBadge = (type: MovementRecord['movementType']) => {
     switch (type) {
+      case 'STOCK_IN':
+        return (
+          <Badge className="bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 gap-1 text-[10px]">
+            <PackagePlus className="size-3" /> Stock In (PO)
+          </Badge>
+        );
       case 'PRODUCTION_USE':
         return (
           <Badge className="bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 gap-1 text-[10px]">
@@ -267,6 +448,12 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
             <AlertOctagon className="size-3" /> Damage / Waste
           </Badge>
         );
+      case 'AUDIT_ADJUST':
+        return (
+          <Badge className="bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 gap-1 text-[10px]">
+            <SlidersHorizontal className="size-3" /> Audit Adjust
+          </Badge>
+        );
       default:
         return (
           <Badge variant="outline" className="text-[10px]">
@@ -278,19 +465,152 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="w-full max-w-lg sm:max-w-2xl lg:max-w-3xl max-h-[90vh] flex flex-col p-4 sm:p-6 overflow-hidden">
+      <DialogContent className="w-full max-w-lg sm:max-w-3xl lg:max-w-5xl max-h-[90vh] flex flex-col p-4 sm:p-6 overflow-hidden">
         <DialogHeader className="pb-1">
-          <div className="flex items-center gap-2">
-            <History className="size-5 text-indigo-600" />
-            <DialogTitle>Stock Movement & Audit Log</DialogTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+            <div className="flex items-center gap-2">
+              <History className="size-5 text-indigo-600" />
+              <DialogTitle>Stock Movement & Audit Log</DialogTitle>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleOpenOpeningModal}
+                disabled={loading}
+                className="h-7 text-[11px] gap-1 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+              >
+                <Plus className="size-3" />
+                Add Opening / Adjust Stock
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setReconcileConfirmOpen(true)}
+                disabled={loading || isReconciling}
+                className="h-7 text-[11px] gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`size-3 ${isReconciling ? 'animate-spin' : ''}`} />
+                Reconcile Ledger
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportCsv}
+                disabled={loading || filteredMovements.length === 0}
+                className="h-7 text-[11px] gap-1 cursor-pointer"
+              >
+                <FileSpreadsheet className="size-3" />
+                Export CSV
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleDownloadPdf}
+                disabled={loading || isExportingPdf || filteredMovements.length === 0}
+                className="h-7 text-[11px] gap-1 bg-slate-900 hover:bg-slate-800 text-white dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
+              >
+                {isExportingPdf ? <Loader2 className="size-3 animate-spin" /> : <FileDown className="size-3" />}
+                Download Audit PDF
+              </Button>
+            </div>
           </div>
           <DialogDescription className="text-xs">
-            Item: <strong>{material.name}</strong> ({material.code || 'No Code'}) | Available Stock:{' '}
-            <strong className="text-slate-800 dark:text-zinc-200 font-mono">
-              {currentAvailableStock} {material.unit}
-            </strong>
+            Item: <strong>{material.name}</strong> ({material.code || 'No Code'}) |{' '}
+            {(summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0)) > 0 ? (
+              <>
+                Available: <strong className="font-mono">0.00 {material.unit}</strong>{' '}
+                <span className="text-rose-600 dark:text-rose-400 font-semibold font-mono">
+                  (Deficit: -{formatQty2(summary.deficitQty ?? Math.abs(currentAvailableStock), true)} {material.unit})
+                </span>
+              </>
+            ) : (
+              <>
+                Available Stock:{' '}
+                <strong className="text-slate-800 dark:text-zinc-200 font-mono">
+                  {formatQty2(currentAvailableStock, true)} {material.unit}
+                </strong>
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
+
+        {/* Deficit Banner (when unrecorded stock / pre-system cuts cause a negative balance) */}
+        {(summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0)) > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+            <div className="flex items-start sm:items-center gap-2">
+              <AlertTriangle className="size-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+              <span>
+                <strong>Stock Deficit Detected:</strong>{' '}
+                <span className="font-mono font-bold">
+                  -{formatQty2(summary.deficitQty ?? Math.abs(currentAvailableStock), true)} {material.unit}
+                </span>{' '}
+                used before stock/GRN was recorded. Add a new GRN Purchase or record an Opening Stock Adjustment to reconcile.
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleOpenOpeningModal}
+              className="h-7 text-[11px] bg-rose-600 hover:bg-rose-700 text-white shrink-0 cursor-pointer"
+            >
+              <Plus className="size-3 mr-1" /> Add Opening / Adjust Stock
+            </Button>
+          </div>
+        )}
+
+        {/* Compact KPI Summary Pills for Active Filter Range */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="rounded-lg border border-blue-200/70 dark:border-blue-900/50 bg-blue-50/60 dark:bg-blue-950/20 px-3 py-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-400">
+              Purchased (+In)
+            </div>
+            <div className="font-mono font-bold text-sm text-blue-900 dark:text-blue-200">
+              +{formatQty2((summary.totalIn || 0) + (summary.totalAdjustmentsIn || 0), true)} {material.unit}
+            </div>
+          </div>
+          <div className="rounded-lg border border-amber-200/70 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+              Used in Cutting (-Out)
+            </div>
+            <div className="font-mono font-bold text-sm text-amber-900 dark:text-amber-200">
+              -{formatQty2(summary.totalOut, true)} {material.unit}
+            </div>
+          </div>
+          <div className="rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/20 px-3 py-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+              Total Pieces Cut
+            </div>
+            <div className="font-mono font-bold text-sm text-indigo-900 dark:text-indigo-200">
+              {summary.totalPiecesCut.toLocaleString()} Pcs
+            </div>
+          </div>
+          {(summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0)) > 0 ? (
+            <div className="rounded-lg border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
+                Stock Deficit (Shortage)
+              </div>
+              <div className="font-mono font-bold text-sm text-rose-700 dark:text-rose-300">
+                -{summary.deficitQty ?? Math.abs(currentAvailableStock)} {material.unit}
+              </div>
+              <div className="text-[10px] text-rose-600/80 dark:text-rose-400/80">
+                Available: 0 {material.unit} • Pending GRN / Opening Stock
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-emerald-200/70 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                Available Stock
+              </div>
+              <div className="font-mono font-bold text-sm text-emerald-900 dark:text-emerald-200">
+                {summary.actualBalance ?? currentAvailableStock} {material.unit}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Date Filter & Type Filter Bar */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs">
@@ -369,8 +689,8 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
           </div>
         </div>
 
-        {/* ── Mobile Audit Cards (< 768px) ── */}
-        <div className="block md:hidden flex-1 overflow-y-auto space-y-2.5 mt-2">
+        {/* ── Mobile Audit Cards (< 1024px) ── */}
+        <div className="block lg:hidden flex-1 overflow-y-auto space-y-2.5 mt-2">
           {loading ? (
             <div className="text-center py-8">
               <Loader2 className="size-5 animate-spin mx-auto text-indigo-500" />
@@ -383,6 +703,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
           ) : (
             paginatedMovements.map((m) => {
               const isDeduction = m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE';
+              const displayDate = m.eventDate || m.createdAt;
               return (
                 <div
                   key={m.id}
@@ -390,13 +711,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                 >
                   <div className="flex items-center justify-between pb-1.5 border-b border-slate-100 dark:border-zinc-800/80">
                     <span className="font-mono text-[11px] text-slate-500">
-                      {new Date(m.createdAt).toLocaleString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      {formatColomboDateTime(displayDate)}
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -432,9 +747,19 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-500 dark:text-zinc-400 font-medium">Qty:</span>
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-slate-900 dark:text-zinc-100 text-xs">
+                      {m.itemDescription || m.reference || '-'}
+                    </div>
+                    {m.referenceCode && m.referenceCode !== '-' && (
+                      <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
+                        Ref: {m.referenceCode}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-zinc-800/80">
+                    <div className="flex items-center gap-3">
                       <span
                         className={`font-mono font-bold text-xs ${
                           isDeduction
@@ -442,110 +767,140 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                             : 'text-emerald-600 dark:text-emerald-400'
                         }`}
                       >
-                        {isDeduction ? '-' : '+'}{m.quantity} {material.unit}
+                        {isDeduction ? '-' : '+'}{m.quantity} {m.unit || material.unit}
                       </span>
+                      {m.movementType === 'PRODUCTION_USE' && m.piecesCut ? (
+                        <span className="text-[11px] font-mono font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded">
+                          {m.piecesCut} Pcs Cut
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="text-[11px] font-mono text-slate-500">
-                      Stock: {m.previousStock} → <strong className="text-slate-900 dark:text-white">{m.newStock}</strong>
+                      Stock: {m.previousStock} →{' '}
+                      <strong className={m.newStock < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}>
+                        {m.newStock}
+                      </strong>
+                      {m.newStock < 0 && (
+                        <span className="ml-1 text-[9px] font-sans font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-1 py-0.5 rounded">
+                          Deficit
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  {m.reference && (
-                    <div className="text-[11px] text-slate-600 dark:text-zinc-400 pt-1 border-t border-slate-100 dark:border-zinc-800/80">
-                      Ref: <span className="font-medium text-slate-800 dark:text-zinc-200">{m.reference}</span>
-                    </div>
-                  )}
                 </div>
               );
             })
           )}
         </div>
 
-        {/* ── Desktop Viewport (>= 768px) Table ── */}
-        <div className="hidden md:block flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-800 mt-2">
+        {/* ── Desktop Viewport (>= 1024px) Table ── */}
+        <div className="hidden lg:block flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-800 mt-2">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-36">Date / Timestamp</TableHead>
-                <TableHead className="w-28 text-center">Type</TableHead>
-                <TableHead className="w-24 text-right">Quantity</TableHead>
-                <TableHead className="w-28 text-right">Stock (Prev → New)</TableHead>
-                <TableHead className="min-w-[130px]">Reference Notes</TableHead>
-                <TableHead className="w-12 text-center">Actions</TableHead>
+                <TableHead className="w-36">Date</TableHead>
+                <TableHead className="w-32 text-center">Type</TableHead>
+                <TableHead className="min-w-[200px]">Garment / Supplier & Ref</TableHead>
+                <TableHead className="w-28 text-right">Qty (Unit)</TableHead>
+                <TableHead className="w-24 text-right">Pieces Cut</TableHead>
+                <TableHead className="w-32 text-right">Stock (Prev → New)</TableHead>
+                <TableHead className="w-14 text-center">Action</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8">
+                  <TableCell colSpan={7} className="text-center py-8">
                     <Loader2 className="size-5 animate-spin mx-auto text-indigo-500" />
                     <span className="text-xs text-slate-400 mt-1 block">Loading logs...</span>
                   </TableCell>
                 </TableRow>
               ) : paginatedMovements.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-xs text-slate-400">
+                  <TableCell colSpan={7} className="text-center py-8 text-xs text-slate-400">
                     No movements found for the selected period.
                   </TableCell>
                 </TableRow>
               ) : (
-                paginatedMovements.map((m) => (
-                  <TableRow key={m.id} className="text-xs">
-                    <TableCell className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {new Date(m.createdAt).toLocaleString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </TableCell>
-                    <TableCell className="text-center">{renderBadge(m.movementType)}</TableCell>
-                    <TableCell className="text-right font-mono font-bold whitespace-nowrap">
-                      {m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE' ? '-' : '+'}
-                      {m.quantity} {material.unit}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {m.previousStock} → <span className="font-semibold text-slate-800 dark:text-zinc-200">{m.newStock}</span>
-                    </TableCell>
-                    <TableCell className="text-slate-600 dark:text-zinc-400 truncate max-w-[160px]" title={m.reference || ''}>
-                      {m.reference || '-'}
-                    </TableCell>
-                    <TableCell className="text-center p-1">
-                      <DropdownMenu modal={false}>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-7 text-slate-500 hover:text-slate-900 dark:hover:text-white mx-auto flex"
-                          >
-                            <MoreVertical className="size-3.5" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-36 text-xs font-medium">
-                          <DropdownMenuItem
-                            onClick={() => setEditingMovement(m)}
-                            className="gap-2 cursor-pointer text-slate-700 dark:text-zinc-300"
-                          >
-                            <Edit2 className="size-3.5 text-slate-500" />
-                            Edit Record
-                          </DropdownMenuItem>
+                paginatedMovements.map((m) => {
+                  const isDeduction = m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE';
+                  const displayDate = m.eventDate || m.createdAt;
+                  return (
+                    <TableRow key={m.id} className="text-xs">
+                      <TableCell className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {formatColomboDateTime(displayDate)}
+                      </TableCell>
+                      <TableCell className="text-center">{renderBadge(m.movementType)}</TableCell>
+                      <TableCell className="text-slate-800 dark:text-zinc-200">
+                        <div className="font-medium leading-snug">
+                          {m.itemDescription || m.reference || '-'}
+                        </div>
+                        {m.referenceCode && m.referenceCode !== '-' && (
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                            Ref: {m.referenceCode}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className={`text-right font-mono font-bold whitespace-nowrap ${
+                          isDeduction
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {isDeduction ? '-' : '+'}
+                        {formatQty2(m.quantity, true)} {m.unit || material.unit}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                        {m.movementType === 'PRODUCTION_USE' && m.piecesCut ? `${m.piecesCut} Pcs` : '—'}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {formatQty2(m.previousStock, true)} →{' '}
+                        <span className={`font-semibold ${m.newStock < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-zinc-200'}`}>
+                          {formatQty2(m.newStock, true)}
+                        </span>
+                        {m.newStock < 0 && (
+                          <span className="ml-1 text-[9px] font-sans font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-1 py-0.5 rounded">
+                            Deficit
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-center p-1">
+                        <DropdownMenu modal={false}>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 text-slate-500 hover:text-slate-900 dark:hover:text-white mx-auto flex"
+                            >
+                              <MoreVertical className="size-3.5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-36 text-xs font-medium">
+                            <DropdownMenuItem
+                              onClick={() => setEditingMovement(m)}
+                              className="gap-2 cursor-pointer text-slate-700 dark:text-zinc-300"
+                            >
+                              <Edit2 className="size-3.5 text-slate-500" />
+                              Edit Record
+                            </DropdownMenuItem>
 
-                          <DropdownMenuSeparator />
+                            <DropdownMenuSeparator />
 
-                          <DropdownMenuItem
-                            onClick={() => setDeletingMovement(m)}
-                            className="gap-2 cursor-pointer text-rose-600 focus:text-rose-700 focus:bg-rose-50 dark:focus:bg-rose-950/30"
-                          >
-                            <Trash2 className="size-3.5 text-rose-600" />
-                            Delete & Revert
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))
+                            <DropdownMenuItem
+                              onClick={() => setDeletingMovement(m)}
+                              className="gap-2 cursor-pointer text-rose-600 focus:text-rose-700 focus:bg-rose-50 dark:focus:bg-rose-950/30"
+                            >
+                              <Trash2 className="size-3.5 text-rose-600" />
+                              Delete & Revert
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -580,6 +935,107 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
           </div>
         </div>
       </DialogContent>
+
+      {/* Opening Stock / Balance Adjustment Dialog */}
+      <Dialog open={openingModalOpen} onOpenChange={(open) => !open && setOpeningModalOpen(false)}>
+        <DialogContent className="w-full max-w-md p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Add Opening / Adjustment Stock</DialogTitle>
+            <DialogDescription className="text-xs">
+              Record pre-system warehouse stock or a positive audit adjustment for{' '}
+              <strong>{material.name}</strong> ({material.unit}) without creating a supplier invoice.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmitOpeningStock} className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">
+                Quantity ({material.unit}) *
+              </label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={openingQty}
+                onChange={(e) => setOpeningQty(e.target.value)}
+                placeholder="e.g. 250"
+                className="h-9 font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">
+                Effective Date (+05:30)
+              </label>
+              <DatePicker
+                date={openingDate ? new Date(openingDate) : undefined}
+                onDateChange={(d) => {
+                  if (!d) {
+                    setOpeningDate('');
+                    return;
+                  }
+                  const yr = d.getFullYear();
+                  const mo = String(d.getMonth() + 1).padStart(2, '0');
+                  const dy = String(d.getDate()).padStart(2, '0');
+                  setOpeningDate(`${yr}-${mo}-${dy}`);
+                }}
+                placeholder="Select effective date"
+                className="h-9 w-full"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 dark:text-zinc-300">
+                Reason / Audit Note
+              </label>
+              <Input
+                type="text"
+                value={openingReason}
+                onChange={(e) => setOpeningReason(e.target.value)}
+                placeholder="Opening Stock / Pre-System Balance Adjustment"
+                className="h-9"
+              />
+            </div>
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOpeningModalOpen(false)}
+                disabled={isSubmittingOpening}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isSubmittingOpening} className="bg-indigo-600 hover:bg-indigo-700 text-white">
+                {isSubmittingOpening ? 'Saving...' : 'Record Opening Stock'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reconcile Ledger Confirmation Alert Dialog */}
+      <AlertDialog open={reconcileConfirmOpen} onOpenChange={(open) => !open && setReconcileConfirmOpen(false)}>
+        <AlertDialogContent className="w-full max-w-md p-4 sm:p-6">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reconcile Material Ledger?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will scan all purchase orders and cutting logs for{' '}
+              <strong className="text-slate-900 dark:text-white">{material.name}</strong>, backfill any missing{' '}
+              <code className="text-xs">STOCK_IN</code> purchase entries, remove duplicate{' '}
+              <code className="text-xs">PRODUCTION_USE</code> deductions, and replay the running stock balance
+              chronologically (non-negative).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2">
+            <AlertDialogCancel disabled={isReconciling}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleReconcileLedger}
+              disabled={isReconciling}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {isReconciling ? 'Reconciling...' : 'Confirm & Reconcile'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Delete Confirmation Alert Dialog */}
       <AlertDialog open={Boolean(deletingMovement)} onOpenChange={(open) => !open && setDeletingMovement(null)}>

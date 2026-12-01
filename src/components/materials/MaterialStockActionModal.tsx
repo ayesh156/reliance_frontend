@@ -7,6 +7,7 @@ import { post, put } from '../../lib/api';
 import { toast } from 'react-toastify';
 import { Loader2, Scissors, CornerDownLeft, AlertTriangle } from 'lucide-react';
 import type { RawMaterialItem } from '../../pages/RawMaterialItemsPage';
+import { round2, formatQty2 } from '../../lib/utils';
 
 export interface MovementRecordToEdit {
   id: number;
@@ -83,8 +84,8 @@ export const MaterialStockActionModal: React.FC<MaterialStockActionModalProps> =
       return;
     }
 
-    if (isDeduct && numQty > material.currentStock) {
-      toast.error(`Cannot deduct more than current available stock (${material.currentStock} ${material.unit})`);
+    if (isDeduct && round2(numQty) > round2(material.currentStock)) {
+      toast.error(`Cannot deduct more than current available stock (${formatQty2(material.currentStock)} ${material.unit})`);
       return;
     }
 
@@ -148,7 +149,7 @@ export const MaterialStockActionModal: React.FC<MaterialStockActionModalProps> =
           <DialogDescription className="text-xs">
             Item: <strong className="text-slate-800 dark:text-zinc-200">{material.name}</strong> | Available Stock:{' '}
             <strong className="text-slate-800 dark:text-zinc-200 font-mono">
-              {material.currentStock} {material.unit}
+              {formatQty2(material.currentStock)} {material.unit}
             </strong>
           </DialogDescription>
         </DialogHeader>

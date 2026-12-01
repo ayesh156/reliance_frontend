@@ -39,6 +39,7 @@ import {
   DropdownMenuSeparator,
 } from '../components/ui/dropdown-menu';
 import { get, post, put, del } from '../lib/api';
+import { formatQty2 } from '../lib/utils';
 import { toast } from 'react-toastify';
 import {
   Boxes,
@@ -57,6 +58,7 @@ import {
   CornerDownLeft, // ⭐ Added for Scrap Return
   History,        // ⭐ Added for Stock Movement Ledger
   SlidersHorizontal,
+  RefreshCw,
 } from 'lucide-react';
 
 /**
@@ -168,6 +170,36 @@ export const RawMaterialItemsPage: React.FC = () => {
   // Deletion alert states
   const [deletingItem, setDeletingItem] = useState<RawMaterialItem | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  // Bulk ledger reconciliation states
+  const [reconcileAllOpen, setReconcileAllOpen] = useState<boolean>(false);
+  const [isReconcilingAll, setIsReconcilingAll] = useState<boolean>(false);
+
+  /**
+   * Reconciles all active raw material ledgers in one idempotent batch:
+   * backfills missing PO STOCK_INs, removes duplicate PRODUCTION_USE rows,
+   * and replays running balances >= 0.
+   */
+  const handleReconcileAllConfirm = async () => {
+    try {
+      setIsReconcilingAll(true);
+      const res = await post<{
+        totalItemsReconciled: number;
+        purchasesBackfilled: number;
+        cutsBackfilled: number;
+        duplicatesRemoved: number;
+      }>('/raw-material-items/reconcile-all', {});
+      toast.success(
+        `Reconciled ${res.totalItemsReconciled} materials: +${res.purchasesBackfilled} PO(s) restored, +${res.cutsBackfilled} cut(s) synced, ${res.duplicatesRemoved} duplicate(s) removed.`
+      );
+      setReconcileAllOpen(false);
+      await fetchItems();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to reconcile all material ledgers');
+    } finally {
+      setIsReconcilingAll(false);
+    }
+  };
 
   // ⭐ Material Stock Action Modals state (Deduct / Scrap Return)
   const [stockActionModal, setStockActionModal] = useState<{
@@ -392,9 +424,20 @@ export const RawMaterialItemsPage: React.FC = () => {
             Manage fabric and trim specifications, units, and inventory threshold alerts.
           </p>
         </div>
-        <Button onClick={handleOpenAddModal} className="gap-2 h-9">
-          <Plus className="size-4" /> Add Material Item
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setReconcileAllOpen(true)}
+            disabled={isReconcilingAll}
+            className="gap-2 h-9"
+          >
+            <RefreshCw className={`size-4 ${isReconcilingAll ? 'animate-spin' : ''}`} />
+            Reconcile All Stock
+          </Button>
+          <Button onClick={handleOpenAddModal} className="gap-2 h-9">
+            <Plus className="size-4" /> Add Material Item
+          </Button>
+        </div>
       </div>
 
       {/* Metrics Row */}
@@ -619,8 +662,11 @@ export const RawMaterialItemsPage: React.FC = () => {
           {/* ── Mobile & Tablet Touch Cards (< 1024px) ── */}
           <div className="block lg:hidden space-y-3">
             {filteredItems.map((item) => {
+              const hasDeficit = item.currentStock < 0;
+              const availableStock = Math.max(0, item.currentStock);
+              const deficitQty = hasDeficit ? Math.round(Math.abs(item.currentStock) * 100) / 100 : 0;
               const isLow = item.currentStock <= item.alertThreshold;
-              const totalValuation = item.currentStock * item.unitCostAverage;
+              const totalValuation = availableStock * item.unitCostAverage;
 
               return (
                 <div
@@ -675,7 +721,11 @@ export const RawMaterialItemsPage: React.FC = () => {
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                           Available Stock
                         </span>
-                        {isLow ? (
+                        {hasDeficit ? (
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-rose-700 bg-rose-100 dark:bg-rose-900/60 dark:text-rose-300 px-1.5 py-0.5 rounded-full">
+                            <AlertTriangle className="size-2.5" /> Stock Deficit
+                          </span>
+                        ) : isLow ? (
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-rose-600 bg-rose-100 dark:bg-rose-900/50 px-1.5 py-0.5 rounded-full">
                             <AlertTriangle className="size-2.5" /> Low
                           </span>
@@ -687,9 +737,14 @@ export const RawMaterialItemsPage: React.FC = () => {
                       </div>
                       <div className="mt-1">
                         <span className={`font-mono text-sm sm:text-base font-extrabold ${isLow ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
-                          {item.currentStock.toLocaleString()}
+                          {formatQty2(availableStock, true)}
                         </span>
                         <span className="text-[10px] ml-1 text-slate-500 font-medium">{item.unit.toLowerCase()}</span>
+                        {hasDeficit && (
+                          <span className="mt-1 inline-block px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono text-[10px] font-bold">
+                            Deficit: -{formatQty2(deficitQty, true)} {item.unit.toLowerCase()}
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 block">
                         Min threshold: {item.alertThreshold} {item.unit.toLowerCase()}
@@ -806,6 +861,9 @@ export const RawMaterialItemsPage: React.FC = () => {
               </TableHeader>
               <TableBody>
                 {filteredItems.map((item) => {
+                  const hasDeficit = item.currentStock < 0;
+                  const availableStock = Math.max(0, item.currentStock);
+                  const deficitQty = hasDeficit ? Math.round(Math.abs(item.currentStock) * 100) / 100 : 0;
                   const isLow = item.currentStock <= item.alertThreshold;
                   return (
                     <TableRow key={item.id}>
@@ -838,9 +896,16 @@ export const RawMaterialItemsPage: React.FC = () => {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <span className={`text-xs font-bold ${isLow ? 'text-rose-600' : 'text-slate-900 dark:text-white'}`}>
-                          {item.currentStock.toLocaleString()} {item.unit.toLowerCase()}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`text-xs font-bold font-mono ${isLow ? 'text-rose-600' : 'text-slate-900 dark:text-white'}`}>
+                            {formatQty2(availableStock, true)} {item.unit.toLowerCase()}
+                          </span>
+                          {hasDeficit && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono text-[10px] font-bold">
+                              Deficit: -{formatQty2(deficitQty, true)} {item.unit.toLowerCase()}
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-slate-400 block">
                           Min threshold: {item.alertThreshold}
                         </span>
@@ -849,7 +914,11 @@ export const RawMaterialItemsPage: React.FC = () => {
                         Rs. {item.unitCostAverage.toLocaleString()}
                       </TableCell>
                       <TableCell className="text-center">
-                        {isLow ? (
+                        {hasDeficit ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300 px-2 py-0.5 rounded-full">
+                            <AlertTriangle className="size-3" /> Stock Deficit
+                          </span>
+                        ) : isLow ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full">
                             <AlertTriangle className="size-3" /> Low Stock
                           </span>
@@ -1062,6 +1131,31 @@ export const RawMaterialItemsPage: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Bulk Reconcile All Stock Confirmation Alert Dialog */}
+      <AlertDialog open={reconcileAllOpen} onOpenChange={(open) => !open && setReconcileAllOpen(false)}>
+        <AlertDialogContent className="w-full max-w-md p-4 sm:p-6">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reconcile All Raw Material Ledgers?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will scan every active raw material item, backfill any missing{' '}
+              <code className="text-xs">STOCK_IN</code> purchase orders and{' '}
+              <code className="text-xs">PRODUCTION_USE</code> cuts, remove duplicate batch deductions,
+              and recompute non-negative running stock balances across the warehouse.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2">
+            <AlertDialogCancel disabled={isReconcilingAll}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleReconcileAllConfirm}
+              disabled={isReconcilingAll}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {isReconcilingAll ? 'Reconciling...' : 'Confirm & Reconcile All'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Delete Confirmation Alert Dialog */}
       <AlertDialog open={Boolean(deletingItem)} onOpenChange={(open) => !open && setDeletingItem(null)}>

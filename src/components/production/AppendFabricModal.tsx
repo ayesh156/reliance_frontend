@@ -12,6 +12,7 @@ import { Badge } from '../ui/badge';
 import { SearchableSelect, type SearchableSelectOption } from '../ui/searchable-select';
 import { useTheme } from '../../contexts/ThemeContext';
 import { post } from '../../lib/api';
+import { round2, formatQty2 } from '../../lib/utils';
 import { toast } from 'react-toastify';
 import {
   Scissors,
@@ -160,9 +161,9 @@ export const AppendFabricModal: React.FC<AppendFabricModalProps> = ({
     // Check stock availability
     for (const mat of validMaterials) {
       const rm = rawMaterialsList.find((r) => String(r.id) === String(mat.rawMaterialId));
-      if (rm && Number(mat.issuedQty) > Number(rm.currentStock)) {
+      if (rm && round2(mat.issuedQty) > round2(rm.currentStock)) {
         toast.error(
-          `Insufficient stock for "${rm.name}". Available: ${rm.currentStock} ${rm.unit}, Required: ${mat.issuedQty} ${rm.unit}`
+          `Insufficient stock for "${rm.name}". Available: ${formatQty2(rm.currentStock)} ${rm.unit}, Required: ${formatQty2(mat.issuedQty)} ${rm.unit}`
         );
         return;
       }

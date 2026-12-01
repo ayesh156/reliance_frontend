@@ -16,6 +16,7 @@ import { generateMaterialProductionPdf, generateGarmentProductionPdf, matchProdu
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import { getRoleBadgeStyle } from './InvoicesPage';
 import { formatQty } from '../lib/utils';
+import { formatColomboDateTime } from '../utils/dateUtils';
 import { FinancialAuditModal, type FinancialMetricFocus } from '../components/reports/FinancialAuditModal';
 import {
   Dialog,
@@ -651,16 +652,7 @@ export const ReportsPage: React.FC = () => {
         sumPaid += paid;
         sumDue += due;
 
-        const dateStr = inv.createdAt
-          ? (() => {
-              try {
-                const d = new Date(inv.createdAt);
-                return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-              } catch {
-                return String(inv.createdAt);
-              }
-            })()
-          : '-';
+        const dateStr = inv.createdAt ? formatColomboDateTime(inv.createdAt) : '-';
 
         const invType = inv.orderType || inv.source || 'Retail';
         const custName = inv.customerName || inv.customer?.name || 'Walk-in Customer';
@@ -815,12 +807,12 @@ export const ReportsPage: React.FC = () => {
       let sumValuation = 0;
 
       const rows = items.map((m: any) => {
-        const stock = Number(m.currentStock || 0);
+        const stock = Math.max(0, Number(m.currentStock || 0));
         const cut = Number(m.cutAmount ?? m.periodUsage ?? 0);
-        const remaining = Number(m.remainingAmount ?? m.currentStock ?? 0);
+        const remaining = Math.max(0, Number(m.remainingAmount ?? m.currentStock ?? 0));
         const waste = Number(m.wasteAmount ?? m.periodScrap ?? 0);
         const unitCost = Number(m.unitCostAverage || 0);
-        const val = Number(m.totalValuation ?? (stock * unitCost));
+        const val = Math.max(0, Number(m.totalValuation ?? (stock * unitCost)));
 
         sumStock += stock;
         sumCut += cut;
@@ -3269,7 +3261,14 @@ export const ReportsPage: React.FC = () => {
                               <td className="py-2.5 px-3 font-mono text-blue-600 dark:text-blue-400 font-medium whitespace-nowrap">{row.code}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">{row.name}</td>
                               <td className="py-2.5 px-3 text-center text-slate-500 uppercase text-[10px] whitespace-nowrap">{row.unit}</td>
-                              <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-zinc-100 whitespace-nowrap">{row.currentStock}</td>
+                              <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
+                                <span>{Math.max(0, Number(row.currentStock || 0))}</span>
+                                {Number(row.deficitQty || 0) > 0 && (
+                                  <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono text-[10px] font-bold">
+                                    Deficit: -{row.deficitQty}
+                                  </span>
+                                )}
+                              </td>
                               <td className="py-2.5 px-3 text-right text-slate-400 whitespace-nowrap">{row.alertThreshold}</td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">{formatRs(row.unitCostAverage)}</td>
                               <td className="py-2.5 px-3 text-right font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{formatRs(row.totalValuation)}</td>
@@ -3705,7 +3704,7 @@ export const ReportsPage: React.FC = () => {
                   )}
                 </DialogTitle>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                  Variant: {selectedProductionBatch?.variant || 'Standard'} · Production Date: {selectedProductionBatch?.productionDate ? new Date(selectedProductionBatch.productionDate).toLocaleDateString() : '-'}
+                  Variant: {selectedProductionBatch?.variant || 'Standard'} · Production Date: {selectedProductionBatch?.productionDate ? formatColomboDateTime(selectedProductionBatch.productionDate) : '-'}
                 </p>
               </div>
             </div>

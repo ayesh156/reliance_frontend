@@ -18,6 +18,7 @@ import {
   TableCell,
 } from '../components/ui/table';
 import { get, post, put } from '../lib/api';
+import { round2, formatQty2 } from '../lib/utils';
 import { toast } from 'react-toastify';
 import { MaterialFormModal, type CreatedMaterialResult } from '../components/materials/MaterialFormModal';
 import {
@@ -250,8 +251,8 @@ export const ProductionFormPage: React.FC = () => {
 
       if (line.rawMaterialId) {
         const mat = rawMaterialsList.find((m) => m.id === Number(line.rawMaterialId));
-        if (mat && !isEditMode && net > mat.currentStock) {
-          stockError = `Insufficient stock for "${mat.name}". Available: ${mat.currentStock} ${mat.unit}, Required: ${net} ${mat.unit}`;
+        if (mat && !isEditMode && round2(net) > round2(mat.currentStock)) {
+          stockError = `Insufficient stock for "${mat.name}". Available: ${formatQty2(mat.currentStock)} ${mat.unit}, Required: ${formatQty2(net)} ${mat.unit}`;
         }
       }
     });
@@ -565,7 +566,7 @@ export const ProductionFormPage: React.FC = () => {
             const issued = Number(line.issuedQty) || 0;
             const returned = Number(line.returnedQty) || 0;
             const net = Math.max(0, issued - returned);
-            const isOverStock = selectedMat && net > selectedMat.currentStock && !isEditMode;
+            const isOverStock = selectedMat && round2(net) > round2(selectedMat.currentStock) && !isEditMode;
 
             return (
               <div
@@ -586,7 +587,7 @@ export const ProductionFormPage: React.FC = () => {
                             : 'bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300 border-slate-200/80 dark:border-zinc-700/80'
                         }`}
                       >
-                        Avail: <strong className="font-mono">{selectedMat.currentStock} {selectedMat.unit}</strong>
+                        Avail: <strong className="font-mono">{formatQty2(selectedMat.currentStock)} {selectedMat.unit}</strong>
                       </span>
                     )}
                   </div>
@@ -685,7 +686,7 @@ export const ProductionFormPage: React.FC = () => {
                 {isOverStock && (
                   <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
                     <AlertCircle className="size-3.5 shrink-0" />
-                    <span>Net required ({net.toFixed(2)}) exceeds available stock ({selectedMat.currentStock} {selectedMat.unit})</span>
+                    <span>Net required ({formatQty2(net)}) exceeds available stock ({formatQty2(selectedMat.currentStock)} {selectedMat.unit})</span>
                   </div>
                 )}
               </div>
@@ -798,14 +799,14 @@ export const ProductionFormPage: React.FC = () => {
                                 <span>Warehouse Available Stock:</span>
                                 <strong
                                   className={
-                                    net > selectedMat.currentStock && !isEditMode
+                                    round2(net) > round2(selectedMat.currentStock) && !isEditMode
                                       ? 'text-rose-500 font-bold'
                                       : 'text-slate-900 dark:text-white font-mono'
                                   }
                                 >
-                                  {selectedMat.currentStock} {selectedMat.unit}
+                                  {formatQty2(selectedMat.currentStock)} {selectedMat.unit}
                                 </strong>
-                                {net > selectedMat.currentStock && !isEditMode && (
+                                {round2(net) > round2(selectedMat.currentStock) && !isEditMode && (
                                   <span className="text-rose-500 font-semibold flex items-center gap-1">
                                     <AlertCircle className="w-3 h-3" /> Insufficient stock
                                   </span>

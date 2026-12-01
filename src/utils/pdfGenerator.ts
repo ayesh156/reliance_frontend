@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { formatColomboDateTime } from './dateUtils';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. BRAND CONSTANTS & LOGO PRELOADER
@@ -77,15 +78,7 @@ export async function loadLogoAsDataUrl(): Promise<string | null> {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export function formatReportTimestamp(date: Date = new Date()): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  let hours = date.getHours();
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12 || 12;
-  const hh = String(hours).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${minutes} ${ampm}`;
+  return formatColomboDateTime(date);
 }
 
 export function formatCurrency(val: number): string {

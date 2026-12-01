@@ -11,7 +11,7 @@ import { Input } from '../ui/input';
 import { DateTimePicker } from '../ui/date-time-picker';
 import { SearchableSelect, type SearchableSelectOption } from '../ui/searchable-select';
 import { useTheme } from '../../contexts/ThemeContext';
-import { getProductImageUrl, getCurrentLocalDateTime, formatToLocalInputDateTime } from '../../lib/utils';
+import { getProductImageUrl, getCurrentLocalDateTime, formatToLocalInputDateTime, round2, formatQty2 } from '../../lib/utils';
 import { put } from '../../lib/api';
 import { toast } from 'react-toastify';
 import {
@@ -211,11 +211,11 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
   // Options for Raw Materials select
   const rawMaterialOptions: SearchableSelectOption[] = useMemo(() => {
     return rawMaterialsList.map((m) => {
-      const stock = Number(m.currentStock) || 0;
+      const stock = round2(m.currentStock);
       return {
         value: String(m.id),
         label: `${m.name} (${m.code || 'No Code'})`,
-        subLabel: `Available: ${stock} ${m.unit}`,
+        subLabel: `Available: ${formatQty2(stock)} ${m.unit}`,
       };
     });
   }, [rawMaterialsList]);
@@ -336,10 +336,10 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
           (u: any) => (u.rawMaterialId || u.materialId) === Number(row.rawMaterialId)
         );
         const initialIssued = initialUsage ? Number(initialUsage.issuedQty) : 0;
-        const maxStock = available + initialIssued;
+        const maxStock = round2(available + initialIssued);
 
-        if (qty > maxStock) {
-          return `Insufficient warehouse stock for "${mat.name}". Available: ${maxStock} ${mat.unit}, entered: ${qty} ${mat.unit}.`;
+        if (round2(qty) > maxStock) {
+          return `Insufficient warehouse stock for "${mat.name}". Available: ${formatQty2(maxStock)} ${mat.unit}, entered: ${formatQty2(qty)} ${mat.unit}.`;
         }
       }
     }
@@ -556,10 +556,10 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
                     (u: any) => (u.rawMaterialId || u.materialId) === Number(matRow.rawMaterialId)
                   );
                   const initialIssued = initialUsage ? Number(initialUsage.issuedQty) : 0;
-                  const availableWarehouse = selectedMat ? Number(selectedMat.currentStock) || 0 : 0;
-                  const maxStock = availableWarehouse + initialIssued;
+                  const availableWarehouse = selectedMat ? round2(selectedMat.currentStock) : 0;
+                  const maxStock = round2(availableWarehouse + initialIssued);
                   const enteredQty = Number(matRow.issuedQty) || 0;
-                  const isOverStock = selectedMat && matRow.issuedQty !== '' && enteredQty > maxStock;
+                  const isOverStock = selectedMat && matRow.issuedQty !== '' && round2(enteredQty) > maxStock;
 
                   return (
                     <div
@@ -580,8 +580,8 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
                           </span>
                           {selectedMat && (
                             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
-                              (Warehouse: {availableWarehouse} {selectedMat.unit}
-                              {initialIssued > 0 && ` + ${initialIssued} allocated`})
+                              (Warehouse: {formatQty2(availableWarehouse)} {selectedMat.unit}
+                              {initialIssued > 0 && ` + ${formatQty2(initialIssued)} allocated`})
                             </span>
                           )}
                         </div>

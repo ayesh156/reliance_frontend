@@ -25,6 +25,34 @@ export function formatNumber(num: number): string {
 }
 
 /**
+ * Rounds any numeric value cleanly to 2 decimal places using Number.EPSILON
+ * to eliminate IEEE 754 floating-point precision artifacts (e.g. 0.4000000000000057 -> 0.4).
+ * Normalizes NaN, non-finite values, and -0 to 0.
+ */
+export function round2(value: unknown): number {
+  if (value === null || value === undefined || value === '') return 0;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return 0;
+  const rounded = Math.round((num + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Formats any quantity or stock balance strictly to 2 decimal places
+ * (e.g. 0.4000000000000057 -> "0.40", 1250.5 -> "1,250.50" when useGrouping=true).
+ */
+export function formatQty2(value: unknown, useGrouping = false): string {
+  const rounded = round2(value);
+  if (!useGrouping) {
+    return rounded.toFixed(2);
+  }
+  return rounded.toLocaleString('en-LK', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/**
  * Formats any quantity or calculated numeric value strictly with a maximum of 2 decimal places,
  * stripping redundant trailing zeros (e.g. 92.10000000000002 -> "92.1", 10.00 -> "10", 15.25 -> "15.25").
  */

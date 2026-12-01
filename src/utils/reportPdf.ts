@@ -43,6 +43,7 @@ import {
   filterAndNormalizeDueInvoices,
 } from './customerDuesPdf';
 import { parseChequeMetadata } from './chequeParser';
+import { formatColomboDateTime } from './dateUtils';
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2990,6 +2991,348 @@ export async function generateStatementPdf(
   return doc;
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// 11. MATERIAL AUDIT & USAGE REPORT (A4 PDF & CSV)
+// ══════════════════════════════════════════════════════════════════════════════
+
+export interface MaterialAuditMaterialInfo {
+  id: number;
+  name: string;
+  code?: string | null;
+  unit: string;
+  currentStock: number;
+}
+
+export interface MaterialAuditMovementRow {
+  id: number;
+  movementType: 'STOCK_IN' | 'PRODUCTION_USE' | 'SCRAP_RETURN' | 'DAMAGE_WASTE' | 'AUDIT_ADJUST';
+  quantity: number;
+  previousStock: number;
+  newStock: number;
+  reference: string | null;
+  referenceCode?: string;
+  itemDescription?: string;
+  piecesCut?: number | null;
+  eventDate?: string;
+  createdAt: string;
+  unit?: string;
+}
+
+export interface MaterialAuditSummary {
+  totalIn: number;
+  totalAdjustmentsIn?: number;
+  totalOut: number;
+  totalScrapReturned: number;
+  totalPiecesCut: number;
+  netChange: number;
+  actualBalance?: number;
+  availableStock?: number;
+  deficitQty?: number;
+  currentStock: number;
+  unit: string;
+}
+
+export interface MaterialAuditDateRange {
+  startDate?: string;
+  endDate?: string;
+  filterType?: string;
+}
+
+/**
+ * Formats movement type enums into clean human-readable labels for PDF and CSV exports.
+ */
+function formatMovementTypeLabel(type: MaterialAuditMovementRow['movementType']): string {
+  switch (type) {
+    case 'STOCK_IN':
+      return 'Stock In (PO)';
+    case 'PRODUCTION_USE':
+      return 'Production Use';
+    case 'SCRAP_RETURN':
+      return 'Scrap Return';
+    case 'DAMAGE_WASTE':
+      return 'Damage / Waste';
+    case 'AUDIT_ADJUST':
+      return 'Audit Adjust';
+    default:
+      return type;
+  }
+}
+
+/**
+ * Builds the standardized filename stem for Material Audit PDF and CSV exports.
+ */
+function buildMaterialAuditFilenameStem(
+  material: MaterialAuditMaterialInfo,
+  dateRange?: MaterialAuditDateRange
+): string {
+  const code = (material.code || `RM-${material.id}`).replace(/[^a-zA-Z0-9_-]/g, '');
+  const start = dateRange?.startDate || 'all';
+  const end = dateRange?.endDate || new Date().toISOString().split('T')[0];
+  return `reliance-material-audit-${code}-${start}-to-${end}`;
+}
+
+/**
+ * Generates and downloads a corporate monochrome A4 Portrait Material Audit & Usage Report PDF.
+ * Includes Page-1-only letterhead, 4-card KPI strip, enriched movement table with Garment/Supplier
+ * and Pieces Cut, lastPage TOTAL footer, and single-draw page numbers.
+ */
+export async function generateMaterialAuditPdf(
+  material: MaterialAuditMaterialInfo,
+  movements: MaterialAuditMovementRow[],
+  summary: MaterialAuditSummary,
+  dateRange: MaterialAuditDateRange = {},
+  user?: string
+): Promise<jsPDF> {
+  const logoData = await loadLogoAsDataUrl();
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const startX = 42.5;
+  const rightMargin = 552.78;
+  const contentWidth = rightMargin - startX;
+  const unit = summary.unit || material.unit || 'YARDS';
+
+  const dateRangeLabel =
+    dateRange.startDate && dateRange.endDate
+      ? `${dateRange.startDate} to ${dateRange.endDate}`
+      : dateRange.startDate
+        ? `From ${dateRange.startDate}`
+        : dateRange.endDate
+          ? `Up to ${dateRange.endDate}`
+          : 'All Dates';
+
+  const generatedTimestamp = formatReportTimestamp();
+  const generatedBy = user || 'System Administrator';
+
+  let curY = drawStandardReportHeader(doc, {
+    logoData,
+    reportTitle: 'MATERIAL AUDIT & USAGE REPORT',
+    dateRangeLabel,
+    generatedTimestamp,
+    generatedBy,
+    metaRows: [
+      { label: 'MATERIAL:', value: `${material.name} (${material.code || `RM-${material.id}`})`, isBold: true },
+      { label: 'UNIT:', value: unit },
+    ],
+    headerTop: 32,
+    startX,
+    rightMargin,
+  });
+
+  // 4-Card Summary Strip
+  const fmtQty = (val: number) =>
+    (Math.round(((Number(val) || 0) + Number.EPSILON) * 100) / 100).toLocaleString('en-LK', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const actualBalance = summary.actualBalance ?? summary.currentStock ?? 0;
+  const deficitQty = summary.deficitQty ?? (actualBalance < 0 ? Math.abs(actualBalance) : 0);
+  const totalInPlusAdjust = (summary.totalIn || 0) + (summary.totalAdjustmentsIn || 0);
+
+  const kpiCards = [
+    { label: '1. PURCHASED (+IN)', value: `+${fmtQty(totalInPlusAdjust)} ${unit}` },
+    { label: '2. CUTTING USED (-OUT)', value: `-${fmtQty(summary.totalOut)} ${unit}` },
+    { label: '3. TOTAL PIECES CUT', value: `${Number(summary.totalPiecesCut || 0).toLocaleString()} Pcs` },
+    deficitQty > 0
+      ? { label: '4. STOCK DEFICIT', value: `-${fmtQty(deficitQty)} ${unit} (Avail: 0)` }
+      : { label: '4. AVAILABLE STOCK', value: `${fmtQty(actualBalance)} ${unit}` },
+  ];
+
+  const cardGap = 8;
+  const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
+  const cardHeight = 36;
+
+  kpiCards.forEach((card, idx) => {
+    const cardX = startX + idx * (cardWidth + cardGap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(70, 70, 70);
+    doc.text(card.label, cardX + 6, curY + 12);
+
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.value, cardX + 6, curY + 26);
+  });
+
+  curY += cardHeight + 12;
+
+  const tableRows = movements.map((m, idx) => {
+    const isDeduction = m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE';
+    const dateStr = formatColomboDateTime(m.eventDate || m.createdAt);
+
+    const desc = (m.itemDescription || m.reference || '-').trim();
+    const rawRef = (m.referenceCode || '').trim();
+    const shouldAppendRef =
+      rawRef.length > 0 &&
+      rawRef !== '-' &&
+      !desc.toUpperCase().includes(rawRef.toUpperCase());
+    const refCode = shouldAppendRef ? ` [${rawRef}]` : '';
+    const qtyStr = `${isDeduction ? '-' : '+'}${fmtQty(m.quantity)} ${m.unit || unit}`;
+    const pcsStr =
+      m.movementType === 'PRODUCTION_USE' && m.piecesCut && m.piecesCut > 0
+        ? `${m.piecesCut.toLocaleString()} Pcs`
+        : '—';
+    const stockStr = `${fmtQty(m.previousStock)} -> ${fmtQty(m.newStock)}`;
+
+    return [
+      String(idx + 1),
+      dateStr,
+      formatMovementTypeLabel(m.movementType),
+      `${desc}${refCode}`,
+      qtyStr,
+      pcsStr,
+      stockStr,
+    ];
+  });
+
+  autoTable(doc, {
+    startY: curY,
+    margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+    theme: 'plain',
+    head: [['#', 'DATE', 'TYPE', 'GARMENT / SUPPLIER & REF', 'QTY (UNIT)', 'PIECES CUT', 'STOCK (PREV -> NEW)']],
+    body: tableRows,
+    foot: [
+      [
+        { content: `TOTAL (${movements.length} Logs)`, colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+        {
+          content: `+${fmtQty(totalInPlusAdjust)} / -${fmtQty(summary.totalOut)} ${unit}`,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+        {
+          content: `${Number(summary.totalPiecesCut || 0).toLocaleString()} Pcs`,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+        {
+          content:
+            deficitQty > 0
+              ? `Deficit: -${fmtQty(deficitQty)} ${unit}`
+              : `${fmtQty(actualBalance)} ${unit}`,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+      ],
+    ],
+    headStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    bodyStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      lineColor: [226, 232, 240],
+      lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+      cellPadding: { top: 3.5, bottom: 3.5, left: 3, right: 3 },
+      overflow: 'linebreak',
+    },
+    footStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 7,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4.5, bottom: 4.5, left: 3, right: 3 },
+    },
+    columnStyles: {
+      0: { cellWidth: 22, halign: 'center' },
+      1: { cellWidth: 68, halign: 'left' },
+      2: { cellWidth: 68, halign: 'center' },
+      3: { cellWidth: 152.28, halign: 'left' },
+      4: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
+      5: { cellWidth: 50, halign: 'right' },
+      6: { cellWidth: 78, halign: 'right' },
+    },
+    pageBreak: 'auto',
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+  });
+
+  drawStandardReportFooter(doc, 'Material Audit & Usage Report', startX, rightMargin);
+
+  const filename = `${buildMaterialAuditFilenameStem(material, dateRange)}.pdf`;
+  doc.save(filename);
+
+  return doc;
+}
+
+/**
+ * Exports the filtered Material Audit & Usage Log to a UTF-8 CSV file with Excel BOM.
+ */
+export function exportMaterialAuditCsv(
+  material: MaterialAuditMaterialInfo,
+  movements: MaterialAuditMovementRow[],
+  dateRange: MaterialAuditDateRange = {}
+): void {
+  const unit = material.unit || 'YARDS';
+  const escapeCsv = (val: unknown): string => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const headers = [
+    '#',
+    'Date',
+    'Type',
+    'Reference Code',
+    'Garment / Supplier',
+    'Quantity',
+    'Unit',
+    'Pieces Cut',
+    'Previous Stock',
+    'New Stock',
+    'Raw Reference Notes',
+  ];
+
+  const rows = movements.map((m, idx) => {
+    const isDeduction = m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE';
+    const dateStr = formatColomboDateTime(m.eventDate || m.createdAt);
+
+    return [
+      idx + 1,
+      dateStr,
+      formatMovementTypeLabel(m.movementType),
+      m.referenceCode || '-',
+      m.itemDescription || m.reference || '-',
+      `${isDeduction ? '-' : '+'}${m.quantity}`,
+      m.unit || unit,
+      m.movementType === 'PRODUCTION_USE' && m.piecesCut ? m.piecesCut : '',
+      m.previousStock,
+      m.newStock,
+      m.reference || '',
+    ].map(escapeCsv).join(',');
+  });
+
+  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${buildMaterialAuditFilenameStem(material, dateRange)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export const ReportPdf = {
   generateCustomerDuesPdf,
   filterAndNormalizeDueInvoices,
@@ -2999,6 +3342,8 @@ export const ReportPdf = {
   formatSalesPdfRows,
   generateMaterialProductionPdf,
   generateGarmentProductionPdf,
+  generateMaterialAuditPdf,
+  exportMaterialAuditCsv,
   generateFinancialAuditPdf,
   generateStatementPdf,
   drawStandardReportHeader,

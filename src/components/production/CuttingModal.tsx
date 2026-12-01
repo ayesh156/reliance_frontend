@@ -17,6 +17,8 @@ import {
   getCurrentLocalDateTime,
   formatToLocalInputDateTime,
   getCurrentDateFormattedYYYYMMDD,
+  round2,
+  formatQty2,
 } from '../../lib/utils';
 import { get, post, put } from '../../lib/api';
 import { toast } from 'react-toastify';
@@ -339,11 +341,11 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
   // Options for Raw Materials select
   const rawMaterialOptions: SearchableSelectOption[] = useMemo(() => {
     return localMaterialsList.map((m) => {
-      const stock = Number(m.currentStock) || 0;
+      const stock = round2(m.currentStock);
       return {
         value: String(m.id),
         label: `${m.name} (${m.code || 'No Code'})`,
-        subLabel: `Available: ${stock} ${m.unit}`,
+        subLabel: `Available: ${formatQty2(stock)} ${m.unit}`,
       };
     });
   }, [localMaterialsList]);
@@ -504,10 +506,10 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
             )
           : null;
         const initialIssued = initialUsage ? Number(initialUsage.issuedQty) : 0;
-        const maxStock = editingOrder ? available + initialIssued : available;
+        const maxStock = round2(editingOrder ? available + initialIssued : available);
 
-        if (qty > maxStock) {
-          return `Insufficient warehouse stock for "${mat.name}". Available: ${maxStock} ${mat.unit}, entered: ${qty} ${mat.unit}.`;
+        if (round2(qty) > maxStock) {
+          return `Insufficient warehouse stock for "${mat.name}". Available: ${formatQty2(maxStock)} ${mat.unit}, entered: ${formatQty2(qty)} ${mat.unit}.`;
         }
       }
     }
@@ -779,10 +781,10 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                       )
                     : null;
                   const initialIssued = initialUsage ? Number(initialUsage.issuedQty) : 0;
-                  const availableWarehouse = selectedMat ? Number(selectedMat.currentStock) || 0 : 0;
-                  const maxStock = editingOrder ? availableWarehouse + initialIssued : availableWarehouse;
+                  const availableWarehouse = selectedMat ? round2(selectedMat.currentStock) : 0;
+                  const maxStock = round2(editingOrder ? availableWarehouse + initialIssued : availableWarehouse);
                   const enteredQty = Number(matRow.issuedQty) || 0;
-                  const isOverStock = selectedMat && matRow.issuedQty !== '' && enteredQty > maxStock;
+                  const isOverStock = selectedMat && matRow.issuedQty !== '' && round2(enteredQty) > maxStock;
 
                   const rollsPlaceholder =
                     matRow.priorPiecesCount !== undefined ? String(matRow.priorPiecesCount) : '1';
@@ -808,8 +810,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           </span>
                           {selectedMat && (
                             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
-                              (Warehouse: {availableWarehouse} {selectedMat.unit}
-                              {initialIssued > 0 && ` + ${initialIssued} allocated`})
+                              (Warehouse: {formatQty2(availableWarehouse)} {selectedMat.unit}
+                              {initialIssued > 0 && ` + ${formatQty2(initialIssued)} allocated`})
                             </span>
                           )}
                         </div>

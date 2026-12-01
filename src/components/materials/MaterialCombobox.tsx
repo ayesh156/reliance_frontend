@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronsUpDown, Tag, X, Plus } from 'lucide-react';
+import { formatQty2 } from '../../lib/utils';
 
 export interface MaterialOption {
   id: number;
@@ -77,7 +78,7 @@ export const MaterialCombobox: React.FC<MaterialComboboxProps> = ({
             <span className="font-semibold text-slate-900 dark:text-white truncate">
               {selectedMaterial.name}{' '}
               <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-normal font-mono">
-                ({selectedMaterial.code || 'N/A'}) · {selectedMaterial.currentStock} {selectedMaterial.unit.toLowerCase()}
+                ({selectedMaterial.code || 'N/A'}) · {formatQty2(selectedMaterial.currentStock)} {selectedMaterial.unit.toLowerCase()}
               </span>
             </span>
           ) : (
@@ -174,7 +175,7 @@ export const MaterialCombobox: React.FC<MaterialComboboxProps> = ({
                             <span>{item.name}</span>
                           </div>
                           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            Code: {item.code || 'N/A'} · Stock: {item.currentStock} {item.unit.toLowerCase()}
+                            Code: {item.code || 'N/A'} · Stock: {formatQty2(item.currentStock)} {item.unit.toLowerCase()}
                           </div>
                         </div>
                         {isSelected && <Check className="size-3.5 text-indigo-600 shrink-0" />}
