@@ -188,7 +188,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
     }
   };
 
-  const setPreset = (preset: 'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_30_days' | 'this_year' | 'clear') => {
+  /**
+   * Apply a quick date-range preset and close the popover immediately.
+   */
+  const setPreset = (preset: 'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | 'last_30_days' | 'this_year' | 'clear') => {
     const now = new Date();
     if (preset === 'clear') {
       onDateChange(undefined);
@@ -212,6 +215,10 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
       const endOfMonth = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       onDateChange({ from: startOfMonth, to: endOfMonth });
+    } else if (preset === 'last_month') {
+      const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+      onDateChange({ from: startOfLastMonth, to: endOfLastMonth });
     } else if (preset === 'last_30_days') {
       const past = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
       onDateChange({ from: past, to: now });
@@ -223,11 +230,19 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
     setIsOpen(false);
   };
 
+  /**
+   * Determine whether a preset pill matches the currently selected date range.
+   */
   const isPresetActive = (preset: string) => {
     if (!date?.from) return false;
     const now = new Date();
     if (preset === 'today') {
       return isSameDay(date.from, now) && (date.to ? isSameDay(date.to, now) : true);
+    }
+    if (preset === 'last_month') {
+      const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+      return isSameDay(date.from, startOfLastMonth) && (date.to ? isSameDay(date.to, endOfLastMonth) : false);
     }
     if (preset === 'this_year') {
       const startOfYear = new Date(now.getFullYear(), 0, 1);
@@ -327,6 +342,18 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                 className="px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition-colors cursor-pointer shrink-0"
               >
                 This Month
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreset('last_month')}
+                className={cn(
+                  "px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer shrink-0",
+                  isPresetActive('last_month')
+                    ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                    : "bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300"
+                )}
+              >
+                Last Month
               </button>
               <button
                 type="button"

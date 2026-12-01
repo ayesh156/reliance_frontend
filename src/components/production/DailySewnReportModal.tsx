@@ -33,6 +33,8 @@ import {
   FileSpreadsheet,
   Loader2,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface DailySewnReportModalProps {
@@ -43,13 +45,15 @@ interface DailySewnReportModalProps {
   userName?: string;
 }
 
-type PresetKey = 'today' | 'week' | 'month' | 'custom';
+type PresetKey = 'today' | 'week' | 'month' | 'last_month' | 'custom';
+
+const PAGE_SIZE = 15;
 
 /**
  * Interactive Daily Sewn Output Report (Factory Sewing Register) Modal for Sewing Line Floor.
  * Fetches individual `LOG_SEWN` entries within strict Asia/Colombo (+05:30) day boundaries,
- * supports Today / This Week / This Month / Custom DateRangePicker + Garment/Style filtering,
- * and exports A4 PDF & CSV registers with Day Total and running Cumulative Total.
+ * supports Today / This Week / This Month / Last Month / 2-click Custom DateRangePicker + Garment/Style filtering,
+ * client-side pagination (15 rows/page), and exports full unpaginated A4 PDF & CSV registers.
  */
 export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
   open,
@@ -59,12 +63,19 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
   userName,
 }) => {
   const [preset, setPreset] = useState<PresetKey>('month');
-  const [dateRange, setDateRange] = useState<DateRange | undefined>(() => ({
+  // Visual range inside DateRangePicker (allows half-selected `{ from, to: undefined }` on Click 1)
+  const [pickerRange, setPickerRange] = useState<DateRange | undefined>(() => ({
+    from: startOfMonth(new Date()),
+    to: new Date(),
+  }));
+  // Committed range that drives API fetching (only updates on Click 2 or Preset click)
+  const [committedRange, setCommittedRange] = useState<{ from: Date; to: Date }>(() => ({
     from: startOfMonth(new Date()),
     to: new Date(),
   }));
   const [selectedProductId, setSelectedProductId] = useState<string>('ALL');
   const [rows, setRows] = useState<DailySewnLogRow[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
   const [summary, setSummary] = useState<DailySewnLogSummary>({
     totalSewnQty: 0,
     totalEntries: 0,
@@ -76,17 +87,26 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const startYmd = useMemo(
-    () => (dateRange?.from ? format(dateRange.from, 'yyyy-MM-dd') : format(startOfMonth(new Date()), 'yyyy-MM-dd')),
-    [dateRange?.from]
+    () => format(committedRange.from, 'yyyy-MM-dd'),
+    [committedRange.from]
   );
   const endYmd = useMemo(
-    () =>
-      dateRange?.to
-        ? format(dateRange.to, 'yyyy-MM-dd')
-        : dateRange?.from
-          ? format(dateRange.from, 'yyyy-MM-dd')
-          : format(new Date(), 'yyyy-MM-dd'),
-    [dateRange?.from, dateRange?.to]
+    () => format(committedRange.to, 'yyyy-MM-dd'),
+    [committedRange.to]
+  );
+
+  // Reset to page 1 whenever filters or dataset change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [startYmd, endYmd, selectedProductId, rows.length]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = rows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const endIdx = Math.min(safePage * PAGE_SIZE, rows.length);
+  const paginatedRows = useMemo(
+    () => rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [rows, safePage]
   );
 
   const styleOptions: SearchableSelectOption[] = useMemo(() => {
@@ -131,25 +151,48 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
     }
   }, [open, startYmd, endYmd, selectedProductId]);
 
-  const applyPreset = (key: 'today' | 'week' | 'month') => {
+  /**
+   * Apply a quick-select date preset (Today, This Week, This Month, Last Month)
+   * and immediately commit the range for data fetching.
+   */
+  const applyPreset = (key: 'today' | 'week' | 'month' | 'last_month') => {
     const now = new Date();
     setPreset(key);
+    let nextRange: { from: Date; to: Date };
     if (key === 'today') {
-      setDateRange({ from: now, to: now });
+      nextRange = { from: now, to: now };
     } else if (key === 'week') {
-      setDateRange({
+      nextRange = {
         from: startOfWeek(now, { weekStartsOn: 1 }),
         to: endOfWeek(now, { weekStartsOn: 1 }),
-      });
+      };
+    } else if (key === 'last_month') {
+      nextRange = {
+        from: new Date(now.getFullYear(), now.getMonth() - 1, 1),
+        to: new Date(now.getFullYear(), now.getMonth(), 0),
+      };
     } else {
-      setDateRange({ from: startOfMonth(now), to: now });
+      nextRange = { from: startOfMonth(now), to: now };
     }
+    setPickerRange(nextRange);
+    setCommittedRange(nextRange);
   };
 
+  /**
+   * Handle 2-click custom date range selection from DateRangePicker:
+   * - Click 1 (`range.from` only): updates `pickerRange` without triggering an API fetch.
+   * - Click 2 (`range.from` & `range.to`): commits both dates and triggers `fetchDailySewnLogs`.
+   */
   const handleRangeChange = (range: DateRange | undefined) => {
-    if (!range?.from) return;
     setPreset('custom');
-    setDateRange({ from: range.from, to: range.to || range.from });
+    if (!range?.from) {
+      setPickerRange(undefined);
+      return;
+    }
+    setPickerRange(range);
+    if (range.to) {
+      setCommittedRange({ from: range.from, to: range.to });
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -234,6 +277,7 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
                   { key: 'today', label: 'Today' },
                   { key: 'week', label: 'This Week' },
                   { key: 'month', label: 'This Month' },
+                  { key: 'last_month', label: 'Last Month' },
                 ] as const
               ).map((p) => (
                 <button
@@ -253,7 +297,7 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
 
             <div className="w-full sm:w-48 min-w-0">
               <DateRangePicker
-                date={dateRange}
+                date={pickerRange}
                 onDateChange={handleRangeChange}
                 placeholder="Custom Date Range..."
                 className="h-8 px-2.5 text-xs rounded-lg w-full"
@@ -322,7 +366,7 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
               </div>
             ) : (
               <>
-                {rows.map((r) => (
+                {paginatedRows.map((r) => (
                   <div
                     key={r.id}
                     className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-3 space-y-2 text-xs min-w-0"
@@ -412,7 +456,7 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
                   </TableRow>
                 ) : (
                   <>
-                    {rows.map((r) => {
+                    {paginatedRows.map((r) => {
                       const spaceIdx = (r.sewnDateTime || '').indexOf(' ');
                       const datePart = spaceIdx > 0 ? r.sewnDateTime.slice(0, spaceIdx) : r.sewnDate;
                       const timePart = spaceIdx > 0 ? r.sewnDateTime.slice(spaceIdx + 1) : '';
@@ -474,6 +518,43 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
             </Table>
           </div>
         </div>
+
+        {/* Sticky Pagination Footer Bar */}
+        {!loading && rows.length > 0 && (
+          <div className="shrink-0 pt-2.5 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 dark:text-zinc-400 font-medium">
+              Showing <strong className="text-slate-800 dark:text-zinc-200">{startIdx}–{endIdx}</strong> of{' '}
+              <strong className="text-slate-800 dark:text-zinc-200">{rows.length}</strong> entries
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage <= 1}
+                className="min-h-[36px] px-2.5 text-xs gap-1 cursor-pointer"
+              >
+                <ChevronLeft className="size-3.5" />
+                Prev
+              </Button>
+              <span className="px-2 font-mono text-xs font-semibold text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                Page {safePage} of {totalPages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage >= totalPages}
+                className="min-h-[36px] px-2.5 text-xs gap-1 cursor-pointer"
+              >
+                Next
+                <ChevronRight className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
