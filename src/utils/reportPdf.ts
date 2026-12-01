@@ -3021,8 +3021,12 @@ export interface MaterialAuditMovementRow {
 export interface MaterialAuditSummary {
   totalIn: number;
   totalPurchasedIn?: number;
+  openingAdjustIn?: number;
+  cutRollbackAdjustIn?: number;
   totalAdjustmentsIn?: number;
   totalAdjustmentsOut?: number;
+  grossOut?: number;
+  returnedFromCutting?: number;
   totalOut: number;
   totalScrapReturned: number;
   totalPiecesCut: number;
@@ -3136,18 +3140,24 @@ export async function generateMaterialAuditPdf(
   const actualBalance = summary.actualBalance ?? summary.currentStock ?? 0;
   const deficitQty = summary.deficitQty ?? (actualBalance < 0 ? Math.abs(actualBalance) : 0);
   const purchasedIn = Number(summary.totalIn || 0);
-  const otherIn =
-    Math.round(
-      (((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0)) + Number.EPSILON) * 100
-    ) / 100;
+  const openingAdjIn = Number(summary.openingAdjustIn || 0);
+  const returnedFromCutting = Number(summary.returnedFromCutting || 0);
+  const grossOut = Number(summary.grossOut ?? summary.totalOut);
 
   const kpiCards: Array<{ label: string; value: string; sub?: string }> = [
     {
       label: '1. PURCHASED (+IN)',
       value: `+${fmtQty(purchasedIn)} ${unit}`,
-      sub: otherIn > 0 ? `Adjust/Ret: +${fmtQty(otherIn)} ${unit}` : undefined,
+      sub: openingAdjIn > 0 ? `Opening/Adj: +${fmtQty(openingAdjIn)} ${unit}` : undefined,
     },
-    { label: '2. CUTTING USED (-OUT)', value: `-${fmtQty(summary.totalOut)} ${unit}` },
+    {
+      label: '2. CUTTING USED (-OUT)',
+      value: `-${fmtQty(summary.totalOut)} ${unit}`,
+      sub:
+        returnedFromCutting > 0
+          ? `Gross: ${fmtQty(grossOut)} • Ret: -${fmtQty(returnedFromCutting)}`
+          : undefined,
+    },
     { label: '3. TOTAL PIECES CUT', value: `${Number(summary.totalPiecesCut || 0).toLocaleString()} Pcs` },
     deficitQty > 0
       ? {
@@ -3228,8 +3238,8 @@ export async function generateMaterialAuditPdf(
         { content: `TOTAL (${movements.length} Logs)`, colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
         {
           content:
-            otherIn > 0
-              ? `+${fmtQty(purchasedIn)} / -${fmtQty(summary.totalOut)} ${unit}\nAdj/Ret: +${fmtQty(otherIn)} ${unit}`
+            openingAdjIn > 0
+              ? `+${fmtQty(purchasedIn)} / -${fmtQty(summary.totalOut)} ${unit}\nOpen/Adj: +${fmtQty(openingAdjIn)} ${unit}`
               : `+${fmtQty(purchasedIn)} / -${fmtQty(summary.totalOut)} ${unit}`,
           styles: { halign: 'right', fontStyle: 'bold' },
         },
@@ -3348,25 +3358,38 @@ export function exportMaterialAuditCsv(
 
   const summaryLines: string[] = [];
   if (summary) {
-    const otherInCsv =
-      Math.round(
-        (((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0)) + Number.EPSILON) * 100
-      ) / 100;
+    const openingCsv = Number(summary.openingAdjustIn || 0);
+    const returnedCsv = Number(summary.returnedFromCutting || 0);
+    const grossCsv = Number(summary.grossOut ?? summary.totalOut);
     summaryLines.push('');
     summaryLines.push(
       ['', '', 'SUMMARY', 'Purchased (+In)', '', `+${Number(summary.totalIn || 0).toFixed(2)}`, unit, '', '', '', '']
         .map(escapeCsv)
         .join(',')
     );
-    if (otherInCsv > 0) {
+    if (openingCsv > 0) {
       summaryLines.push(
-        ['', '', 'SUMMARY', 'Adjustments / Returns (+)', '', `+${otherInCsv.toFixed(2)}`, unit, '', '', '', '']
+        ['', '', 'SUMMARY', 'Opening / Adjustment (+)', '', `+${openingCsv.toFixed(2)}`, unit, '', '', '', '']
           .map(escapeCsv)
           .join(',')
       );
     }
     summaryLines.push(
-      ['', '', 'SUMMARY', 'Used in Cutting (-Out)', '', `-${Number(summary.totalOut || 0).toFixed(2)}`, unit, summary.totalPiecesCut, '', '', '']
+      [
+        '',
+        '',
+        'SUMMARY',
+        returnedCsv > 0
+          ? `Used in Cutting (-Out) [Gross: ${grossCsv.toFixed(2)}, Returned: -${returnedCsv.toFixed(2)}]`
+          : 'Used in Cutting (-Out)',
+        '',
+        `-${Number(summary.totalOut || 0).toFixed(2)}`,
+        unit,
+        summary.totalPiecesCut,
+        '',
+        '',
+        '',
+      ]
         .map(escapeCsv)
         .join(',')
     );

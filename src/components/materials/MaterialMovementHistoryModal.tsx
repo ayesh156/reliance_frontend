@@ -431,7 +431,9 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   const activeDeficitQty =
     summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0);
-  const otherIn = round2((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0));
+  const openingAdjIn = round2(summary.openingAdjustIn || 0);
+  const returnedFromCutting = round2(summary.returnedFromCutting || 0);
+  const grossOut = round2(summary.grossOut ?? summary.totalOut);
 
   const renderBadge = (type: MovementRecord['movementType']) => {
     switch (type) {
@@ -476,8 +478,8 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="w-full max-w-lg sm:max-w-3xl lg:max-w-5xl max-h-[90vh] flex flex-col p-4 sm:p-6 overflow-hidden">
-        <DialogHeader className="pb-1">
+      <DialogContent className="w-full max-w-lg sm:max-w-3xl lg:max-w-5xl max-h-[92vh] flex flex-col p-4 sm:p-6 overflow-hidden">
+        <DialogHeader className="pb-1 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
             <div className="flex items-center gap-2">
               <History className="size-5 text-indigo-600" />
@@ -551,6 +553,11 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
           </DialogDescription>
         </DialogHeader>
 
+        {/* Unified Scrollable Body: Deficit Banner + KPI Cards + Filter Bar + Full Table/Cards */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pr-1"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
         {/* Deficit Banner (when unrecorded stock / pre-system cuts cause a negative balance) */}
         {(summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0)) > 0 && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
@@ -584,9 +591,9 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
             <div className="font-mono font-bold text-sm text-blue-900 dark:text-blue-200">
               +{formatQty2(summary.totalIn, true)} {material.unit}
             </div>
-            {otherIn > 0 && (
+            {openingAdjIn > 0 && (
               <div className="text-[10px] font-mono text-blue-700/80 dark:text-blue-300/80">
-                Adjust / Return: +{formatQty2(otherIn, true)} {material.unit}
+                Opening / Adj: +{formatQty2(openingAdjIn, true)} {material.unit}
               </div>
             )}
           </div>
@@ -597,6 +604,11 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
             <div className="font-mono font-bold text-sm text-amber-900 dark:text-amber-200">
               -{formatQty2(summary.totalOut, true)} {material.unit}
             </div>
+            {returnedFromCutting > 0 && (
+              <div className="text-[10px] font-mono text-amber-700/80 dark:text-amber-300/80">
+                Gross: {formatQty2(grossOut, true)} • Returned: -{formatQty2(returnedFromCutting, true)}
+              </div>
+            )}
           </div>
           <div className="rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/20 px-3 py-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
@@ -708,7 +720,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
         </div>
 
         {/* ── Mobile Audit Cards (< 1024px) ── */}
-        <div className="block lg:hidden flex-1 overflow-y-auto space-y-2.5 mt-2">
+        <div className="block lg:hidden space-y-2.5">
           {loading ? (
             <div className="text-center py-8">
               <Loader2 className="size-5 animate-spin mx-auto text-indigo-500" />
@@ -813,7 +825,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
         </div>
 
         {/* ── Desktop Viewport (>= 1024px) Table ── */}
-        <div className="hidden lg:block flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-800 mt-2">
+        <div className="hidden lg:block overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800">
           <Table>
             <TableHeader>
               <TableRow>
@@ -923,9 +935,10 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
             </TableBody>
           </Table>
         </div>
+        </div>
 
         {/* Pagination Controls Footer */}
-        <div className="flex items-center justify-between pt-2 px-1 text-xs">
+        <div className="shrink-0 flex items-center justify-between pt-2 px-1 text-xs border-t border-slate-100 dark:border-zinc-800/70">
           <span className="text-slate-400 text-[11px]">
             Page {page} of {totalPages}
           </span>
