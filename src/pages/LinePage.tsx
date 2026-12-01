@@ -62,6 +62,7 @@ import {
   Trash2,
   AlertCircle,
   FileText,
+  ClipboardList,
 } from 'lucide-react';
 import {
   generateWashReadyDispatchPdf,
@@ -75,6 +76,7 @@ import CuttingDetailModal, {
 } from '../components/production/CuttingDetailModal';
 import SendToWashModal from '../components/production/SendToWashModal';
 import { LogSewnModal } from '../components/production/LogSewnModal';
+import DailySewnReportModal from '../components/production/DailySewnReportModal';
 
 const renderSriLankaDateTime = (dateStr: string | Date | null | undefined) => {
   const formatted = formatSriLankaDateTime(dateStr);
@@ -600,6 +602,7 @@ export const LinePage: React.FC = () => {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [productsList, setProductsList] = useState<any[]>([]);
   const [isGeneratingWashReadyPdf, setIsGeneratingWashReadyPdf] = useState(false);
+  const [isDailySewnReportOpen, setIsDailySewnReportOpen] = useState(false);
 
   // Product Combobox Options
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => [
@@ -1232,6 +1235,15 @@ export const LinePage: React.FC = () => {
                 {formatQty(metrics.washReadyQty)}
               </span>
             )}
+          </Button>
+
+          <Button
+            onClick={() => setIsDailySewnReportOpen(true)}
+            className="h-9 px-3 gap-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
+            title="View & Export Daily Sewn Output Register (PDF & CSV)"
+          >
+            <ClipboardList className="size-3.5" />
+            <span>Daily Sewn Report</span>
           </Button>
 
           <Button
@@ -2305,6 +2317,15 @@ export const LinePage: React.FC = () => {
         productsList={productsList}
         dark={isDark}
         onSuccess={() => fetchLineBatches()}
+      />
+
+      {/* ── Daily Sewn Output Register Modal ── */}
+      <DailySewnReportModal
+        open={isDailySewnReportOpen}
+        onOpenChange={setIsDailySewnReportOpen}
+        productsList={productsList}
+        dark={isDark}
+        userName={user?.name}
       />
 
       {/* ── AlertDialog: Rollback Sewing Line Stage ── */}

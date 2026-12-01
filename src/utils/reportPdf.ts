@@ -738,59 +738,59 @@ export function getProductionStageConfig(stageFilter?: string): {
   if (norm === 'SEWING_SEWN') {
     return {
       stageKey: 'SEWING_SEWN',
-      stageLabel: 'Sewing Line — Sewn Output',
+      stageLabel: 'Daily Sewn Output',
       columns: [
-        { ...colCuttingNo, pdfWidth: 60 },
         {
-          key: 'activityDate',
-          header: 'Activity Date',
-          pdfHeader: 'ACT DATE',
-          pdfWidth: 55,
-          getValue: (r) => fmtDateYmd(r.lineActivityDate || r.stageDate || r.productionDate || r.date),
+          key: 'sewnDateTime',
+          header: 'Date & Time',
+          pdfHeader: 'DATE & TIME',
+          pdfWidth: 86,
+          getValue: (r) => r.sewnDateTime || formatColomboDateTime(r.timestamp),
         },
-        { ...colStyle, pdfWidth: 160.28 },
+        { ...colCuttingNo, pdfWidth: 62 },
         {
-          key: 'lineIntakeQty',
-          header: 'Line Intake (Pcs)',
-          pdfHeader: 'LINE INTAKE',
-          unit: 'Pcs',
-          align: 'center',
-          isNumeric: true,
-          pdfWidth: 55,
-          getValue: (r) => formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
-          getNumericValue: (r) => Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
+          key: 'garmentName',
+          header: 'Garment / Style',
+          pdfHeader: 'GARMENT / STYLE',
+          pdfWidth: 128.28,
+          getValue: (r) => r.garmentName || r.productName || '-',
+        },
+        {
+          key: 'operatorName',
+          header: 'Operator',
+          pdfHeader: 'OPERATOR',
+          pdfWidth: 68,
+          getValue: (r) => r.operatorName || 'Supervisor',
         },
         {
           key: 'sewnQty',
-          header: 'Sewn / Wash Ready (Pcs)',
-          pdfHeader: 'SEWN / WASH READY',
+          header: 'Sewn Qty (Pcs)',
+          pdfHeader: 'SEWN QTY',
           unit: 'Pcs',
-          align: 'center',
+          align: 'right',
           isNumeric: true,
-          pdfWidth: 75,
-          getValue: (r) => formatAmountNum(Number(r.sewnQty || 0)),
-          getNumericValue: (r) => Number(r.sewnQty || 0),
+          pdfWidth: 54,
+          getValue: (r) => formatAmountNum(Number(r.sewnQty ?? r.quantity ?? 0)),
+          getNumericValue: (r) => Number(r.sewnQty ?? r.quantity ?? 0),
         },
         {
-          key: 'remainingToSew',
-          header: 'Remaining to Sew (Pcs)',
-          pdfHeader: 'REM SEW',
+          key: 'dayTotalQty',
+          header: 'Day Total (Pcs)',
+          pdfHeader: 'DAY TOTAL',
           unit: 'Pcs',
-          align: 'center',
-          isNumeric: true,
-          pdfWidth: 55,
-          getValue: (r) => {
-            const intake = Number(r.lineIntakeQty ?? r.lineSentQty ?? 0);
-            const sewn = Number(r.sewnQty || 0);
-            return formatAmountNum(r.remainingToSew !== undefined ? Number(r.remainingToSew) : Math.max(0, intake - sewn));
-          },
-          getNumericValue: (r) => {
-            const intake = Number(r.lineIntakeQty ?? r.lineSentQty ?? 0);
-            const sewn = Number(r.sewnQty || 0);
-            return r.remainingToSew !== undefined ? Number(r.remainingToSew) : Math.max(0, intake - sewn);
-          },
+          align: 'right',
+          pdfWidth: 56,
+          getValue: (r) => formatAmountNum(Number(r.dayTotalQty || 0)),
         },
-        colStatus,
+        {
+          key: 'cumulativeTotalQty',
+          header: 'Cumulative (Pcs)',
+          pdfHeader: 'CUMULATIVE',
+          unit: 'Pcs',
+          align: 'right',
+          pdfWidth: 56,
+          getValue: (r) => formatAmountNum(Number(r.cumulativeTotalQty || 0)),
+        },
       ],
     };
   }
@@ -3407,6 +3407,317 @@ export function exportMaterialAuditCsv(
   URL.revokeObjectURL(url);
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// 12. DAILY SEWN OUTPUT REPORT (FACTORY SEWING REGISTER — A4 PDF & CSV)
+// ══════════════════════════════════════════════════════════════════════════════
+
+export interface DailySewnLogRow {
+  id: number;
+  productionOrderId: number;
+  cuttingNo: string;
+  garmentName: string;
+  productName?: string;
+  sku?: string;
+  operatorName: string;
+  sewnQty: number;
+  quantity?: number;
+  sewnDate: string;
+  sewnDateTime: string;
+  timestamp: string;
+  dayTotalQty: number;
+  cumulativeTotalQty: number;
+}
+
+export interface DailySewnLogSummary {
+  totalSewnQty: number;
+  totalEntries: number;
+  activeDaysCount: number;
+  uniqueStylesCount: number;
+  uniqueBatchesCount: number;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface DailySewnPdfFilters {
+  startDate?: string;
+  endDate?: string;
+  styleLabel?: string;
+}
+
+/**
+ * Generates and downloads a factory-register-accurate Daily Sewn Output Report (A4 Portrait PDF).
+ * Sorts entries chronologically (Date ASC) so Day Total and Cumulative Total increment naturally
+ * top-to-bottom like the physical sewing register book.
+ */
+export async function generateDailySewnOutputPdf(
+  rows: DailySewnLogRow[],
+  summary: DailySewnLogSummary,
+  filters: DailySewnPdfFilters = {},
+  user?: string
+): Promise<jsPDF> {
+  const logoData = await loadLogoAsDataUrl();
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const startX = 42.5;
+  const rightMargin = 552.78;
+  const contentWidth = rightMargin - startX;
+
+  const startYmd = filters.startDate || summary.startDate || 'all';
+  const endYmd = filters.endDate || summary.endDate || new Date().toISOString().split('T')[0];
+  const dateRangeLabel =
+    filters.startDate && filters.endDate
+      ? `${filters.startDate} to ${filters.endDate}`
+      : filters.startDate
+        ? `From ${filters.startDate}`
+        : `${startYmd} to ${endYmd}`;
+
+  let curY = drawStandardReportHeader(doc, {
+    logoData,
+    reportTitle: 'DAILY SEWN OUTPUT REPORT',
+    dateRangeLabel,
+    generatedTimestamp: formatReportTimestamp(),
+    generatedBy: user || 'System Administrator',
+    metaRows: [
+      { label: 'STYLE / GARMENT:', value: filters.styleLabel || 'All Styles', isBold: true },
+    ],
+    headerTop: 32,
+    startX,
+    rightMargin,
+  });
+
+  // Sort chronologically ASC for register-style cumulative running total
+  const chronological = [...rows].sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime();
+    const tb = new Date(b.timestamp).getTime();
+    if (ta !== tb) return ta - tb;
+    return a.id - b.id;
+  });
+
+  // Recompute dayTotal & cumulativeTotal cleanly on the passed rows (handles filtered style views)
+  const dayTotals = new Map<string, number>();
+  for (const r of chronological) {
+    const q = Number(r.sewnQty ?? r.quantity ?? 0);
+    dayTotals.set(r.sewnDate, (dayTotals.get(r.sewnDate) || 0) + q);
+  }
+  const dayCumulative = new Map<string, number>();
+  let runningCum = 0;
+  for (const d of Array.from(dayTotals.keys()).sort()) {
+    runningCum += dayTotals.get(d) || 0;
+    dayCumulative.set(d, runningCum);
+  }
+
+  const totalSewnQty = runningCum || Number(summary.totalSewnQty || 0);
+  const totalEntries = chronological.length;
+  const activeDaysCount = dayTotals.size || Number(summary.activeDaysCount || 0);
+  const uniqueStylesCount =
+    new Set(chronological.map((r) => r.garmentName || r.productName).filter(Boolean)).size ||
+    Number(summary.uniqueStylesCount || 0);
+  const uniqueBatchesCount =
+    new Set(chronological.map((r) => r.productionOrderId).filter(Boolean)).size ||
+    Number(summary.uniqueBatchesCount || 0);
+
+  const kpiCards = [
+    { label: '1. TOTAL SEWN OUTPUT', value: `${totalSewnQty.toLocaleString()} Pcs` },
+    { label: '2. SEWN LOG ENTRIES', value: `${totalEntries} Logs` },
+    { label: '3. ACTIVE SEWING DAYS', value: `${activeDaysCount} Days` },
+    { label: '4. STYLES / BATCHES', value: `${uniqueStylesCount} Styles • ${uniqueBatchesCount} Cuts` },
+  ];
+
+  const cardGap = 8;
+  const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
+  const cardHeight = 36;
+
+  kpiCards.forEach((card, idx) => {
+    const cardX = startX + idx * (cardWidth + cardGap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(70, 70, 70);
+    doc.text(card.label, cardX + 6, curY + 12);
+
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.value, cardX + 6, curY + 26);
+  });
+
+  curY += cardHeight + 12;
+
+  const tableRows = chronological.map((r, idx) => {
+    const qty = Number(r.sewnQty ?? r.quantity ?? 0);
+    const dayTot = dayTotals.get(r.sewnDate) ?? r.dayTotalQty ?? qty;
+    const cumTot = dayCumulative.get(r.sewnDate) ?? r.cumulativeTotalQty ?? qty;
+    const styleDesc = r.sku ? `${r.garmentName || r.productName} (${r.sku})` : (r.garmentName || r.productName || '-');
+
+    return [
+      String(idx + 1),
+      r.sewnDateTime || formatColomboDateTime(r.timestamp),
+      r.cuttingNo || '-',
+      styleDesc,
+      r.operatorName || 'Supervisor',
+      qty.toLocaleString(),
+      dayTot.toLocaleString(),
+      cumTot.toLocaleString(),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: curY,
+    margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+    theme: 'plain',
+    head: [['#', 'DATE & TIME', 'CUTTING NO', 'GARMENT / STYLE', 'OPERATOR', 'SEWN QTY', 'DAY TOTAL', 'CUMULATIVE']],
+    body: tableRows,
+    foot: [
+      [
+        { content: `TOTAL (${totalEntries} Entries)`, colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `${totalSewnQty.toLocaleString()} Pcs`, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `${activeDaysCount} Days`, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `${totalSewnQty.toLocaleString()} Pcs`, styles: { halign: 'right', fontStyle: 'bold' } },
+      ],
+    ],
+    headStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    bodyStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      lineColor: [226, 232, 240],
+      lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+      cellPadding: { top: 3.5, bottom: 3.5, left: 3, right: 3 },
+      overflow: 'linebreak',
+    },
+    footStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 7,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4.5, bottom: 4.5, left: 3, right: 3 },
+    },
+    columnStyles: {
+      0: { cellWidth: 22, halign: 'center' },
+      1: { cellWidth: 82, halign: 'left' },
+      2: { cellWidth: 60, halign: 'left', fontStyle: 'bold' },
+      3: { cellWidth: 116.28, halign: 'left' },
+      4: { cellWidth: 68, halign: 'left' },
+      5: { cellWidth: 52, halign: 'right', fontStyle: 'bold' },
+      6: { cellWidth: 54, halign: 'right' },
+      7: { cellWidth: 56, halign: 'right', fontStyle: 'bold' },
+    },
+    pageBreak: 'auto',
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+  });
+
+  drawStandardReportFooter(doc, 'Daily Sewn Output Report', startX, rightMargin);
+
+  doc.save(`reliance-daily-sewn-report-${startYmd}-to-${endYmd}.pdf`);
+  return doc;
+}
+
+/**
+ * Exports Daily Sewn Output Register rows to a UTF-8 CSV file with Excel BOM.
+ */
+export function exportDailySewnCsv(
+  rows: DailySewnLogRow[],
+  filters: DailySewnPdfFilters = {}
+): void {
+  const escapeCsv = (val: unknown): string => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const chronological = [...rows].sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime();
+    const tb = new Date(b.timestamp).getTime();
+    if (ta !== tb) return ta - tb;
+    return a.id - b.id;
+  });
+
+  const dayTotals = new Map<string, number>();
+  for (const r of chronological) {
+    const q = Number(r.sewnQty ?? r.quantity ?? 0);
+    dayTotals.set(r.sewnDate, (dayTotals.get(r.sewnDate) || 0) + q);
+  }
+  const dayCumulative = new Map<string, number>();
+  let runningCum = 0;
+  for (const d of Array.from(dayTotals.keys()).sort()) {
+    runningCum += dayTotals.get(d) || 0;
+    dayCumulative.set(d, runningCum);
+  }
+
+  const headers = [
+    '#',
+    'Date & Time',
+    'Sewn Date',
+    'Cutting No',
+    'Garment / Style',
+    'SKU',
+    'Operator',
+    'Sewn Qty (Pcs)',
+    'Day Total (Pcs)',
+    'Cumulative Total (Pcs)',
+  ];
+
+  const csvRows = chronological.map((r, idx) => {
+    const qty = Number(r.sewnQty ?? r.quantity ?? 0);
+    return [
+      idx + 1,
+      r.sewnDateTime || formatColomboDateTime(r.timestamp),
+      r.sewnDate,
+      r.cuttingNo,
+      r.garmentName || r.productName || '-',
+      r.sku || '-',
+      r.operatorName || 'Supervisor',
+      qty,
+      dayTotals.get(r.sewnDate) ?? r.dayTotalQty ?? qty,
+      dayCumulative.get(r.sewnDate) ?? r.cumulativeTotalQty ?? qty,
+    ]
+      .map(escapeCsv)
+      .join(',');
+  });
+
+  csvRows.push('');
+  csvRows.push(
+    ['', '', '', 'TOTAL', `${chronological.length} Entries`, '', '', runningCum, `${dayTotals.size} Days`, runningCum]
+      .map(escapeCsv)
+      .join(',')
+  );
+
+  const startYmd = filters.startDate || 'all';
+  const endYmd = filters.endDate || new Date().toISOString().split('T')[0];
+  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...csvRows].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `reliance-daily-sewn-report-${startYmd}-to-${endYmd}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export const ReportPdf = {
   generateCustomerDuesPdf,
   filterAndNormalizeDueInvoices,
@@ -3418,6 +3729,8 @@ export const ReportPdf = {
   generateGarmentProductionPdf,
   generateMaterialAuditPdf,
   exportMaterialAuditCsv,
+  generateDailySewnOutputPdf,
+  exportDailySewnCsv,
   generateFinancialAuditPdf,
   generateStatementPdf,
   drawStandardReportHeader,

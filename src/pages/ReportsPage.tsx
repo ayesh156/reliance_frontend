@@ -12,7 +12,16 @@ import { SearchableSelect, type SearchableSelectOption } from '../components/ui/
 import { TooltipSimple } from '../components/ui/tooltip';
 import { toast } from 'react-toastify';
 import { generateCustomerDuesPdf } from '../utils/customerDuesPdf';
-import { generateMaterialProductionPdf, generateGarmentProductionPdf, matchProductionStage, getProductionStageConfig, buildProductionExportFilename, buildUnifiedAllStagesRows } from '../utils/reportPdf';
+import {
+  generateMaterialProductionPdf,
+  generateGarmentProductionPdf,
+  generateDailySewnOutputPdf,
+  exportDailySewnCsv,
+  matchProductionStage,
+  getProductionStageConfig,
+  buildProductionExportFilename,
+  buildUnifiedAllStagesRows,
+} from '../utils/reportPdf';
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import { getRoleBadgeStyle } from './InvoicesPage';
 import { formatQty, formatQty2 } from '../lib/utils';
@@ -260,6 +269,7 @@ export const ReportsPage: React.FC = () => {
   const [isProductionBatchModalOpen, setIsProductionBatchModalOpen] = useState<boolean>(false);
   const [productionStageFilter, setProductionStageFilter] = useState<string>(() => searchParams.get('stage') || 'ALL STAGES');
   const [finishingActionFilter, setFinishingActionFilter] = useState<'ALL' | 'IRON' | 'PACK'>('ALL');
+  const [sewnStyleFilter, setSewnStyleFilter] = useState<string>('ALL');
   const [productionViewMode, setProductionViewMode] = useState<StageViewMode>(() =>
     searchParams.get('viewMode') === 'active' ? 'active' : 'all'
   );
@@ -267,10 +277,28 @@ export const ReportsPage: React.FC = () => {
     const norm = String(productionStageFilter || '').toUpperCase().trim();
     return norm === 'FINISHING / PACKING' || norm === 'FINISHING' || norm === 'PACKING';
   }, [productionStageFilter]);
+  const isSewnStage = useMemo(() => {
+    return String(productionStageFilter || '').toUpperCase().trim() === 'SEWING_SEWN';
+  }, [productionStageFilter]);
   const isAllStages = useMemo(() => {
     const norm = String(productionStageFilter || '').toUpperCase().trim();
     return !norm || norm === 'ALL' || norm === 'ALL STAGES';
   }, [productionStageFilter]);
+
+  /**
+   * Formats a date string or Date strictly in local YYYY-MM-DD without UTC off-by-one shifting.
+   */
+  const formatLocalYMD = (dt?: string | Date | null): string => {
+    if (!dt) return format(new Date(), 'yyyy-MM-dd');
+    const d = typeof dt === 'string' ? new Date(dt) : dt;
+    if (isNaN(d.getTime())) return format(new Date(), 'yyyy-MM-dd');
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Colombo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  };
 
   // Single authoritative URL query parameter sync across all report modules & filters.
   // Compares serialized strings before calling setSearchParams to prevent redundant history updates or param stripping.
@@ -532,9 +560,7 @@ export const ReportsPage: React.FC = () => {
           params.set('viewMode', 'active');
         }
       }
-      const dateTag = reportData?.dateFilter?.startDate
-        ? new Date(reportData.dateFilter.startDate).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+      const dateTag = formatLocalYMD(reportData?.dateFilter?.startDate);
 
       const defaultFilename = `reliance-${activeModule}-report-${dateTag}.pdf`;
       await downloadBlob(`/reports/${activeModule}/pdf?${params.toString()}`, defaultFilename);
@@ -551,9 +577,7 @@ export const ReportsPage: React.FC = () => {
     try {
       setDownloadingConsolidatedPdf(true);
       const params = buildDateFilterParams();
-      const dateTag = reportData?.dateFilter?.startDate
-        ? new Date(reportData.dateFilter.startDate).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+      const dateTag = formatLocalYMD(reportData?.dateFilter?.startDate);
 
       const defaultFilename = `reliance-consolidated-master-report-${dateTag}.pdf`;
       await downloadBlob(`/reports/consolidated/pdf?${params.toString()}`, defaultFilename);
@@ -570,9 +594,7 @@ export const ReportsPage: React.FC = () => {
     try {
       setDownloadingFinancialAuditPdf(true);
       const params = buildDateFilterParams();
-      const dateTag = reportData?.dateFilter?.startDate
-        ? new Date(reportData.dateFilter.startDate).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+      const dateTag = formatLocalYMD(reportData?.dateFilter?.startDate);
 
       const defaultFilename = `reliance-master-financial-audit-${dateTag}.pdf`;
       await downloadBlob(`/reports/financial-audit/pdf?${params.toString()}`, defaultFilename);
@@ -712,11 +734,9 @@ export const ReportsPage: React.FC = () => {
       const link = document.createElement('a');
       link.href = url;
 
-      const startTag = reportData?.dateFilter?.startDate
-        ? new Date(reportData.dateFilter.startDate).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+      const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
       const endTag = reportData?.dateFilter?.endDate
-        ? new Date(reportData.dateFilter.endDate).toISOString().split('T')[0]
+        ? formatLocalYMD(reportData.dateFilter.endDate)
         : startTag;
 
       link.setAttribute('download', `Invoices_Report_${startTag}_to_${endTag}.csv`);
@@ -739,6 +759,28 @@ export const ReportsPage: React.FC = () => {
       setDownloadingMaterialPdf(true);
       if (!reportData) return;
       if (activeModule === 'production') {
+        if (isSewnStage) {
+          const startYmd = formatLocalYMD(reportData.dateFilter?.startDate);
+          const endYmd = formatLocalYMD(reportData.dateFilter?.endDate);
+          const styleLabel =
+            sewnStyleFilter === 'ALL'
+              ? 'All Styles'
+              : sewnStyleOptions.find((o) => o.value === sewnStyleFilter)?.label || 'All Styles';
+          await generateDailySewnOutputPdf(
+            filteredRows,
+            sewnKPIs || {
+              totalSewnQty: 0,
+              totalEntries: filteredRows.length,
+              activeDaysCount: 0,
+              uniqueStylesCount: 0,
+              uniqueBatchesCount: 0,
+            },
+            { startDate: startYmd, endDate: endYmd, styleLabel },
+            user?.name ? `${user.name} (${user.role || 'Staff'})` : undefined
+          );
+          toast.success('Daily Sewn Output PDF downloaded successfully!');
+          return;
+        }
         const dynamicFilename = buildProductionExportFilename(
           productionStageFilter,
           productionViewMode,
@@ -856,11 +898,9 @@ export const ReportsPage: React.FC = () => {
       const link = document.createElement('a');
       link.href = url;
 
-      const startTag = reportData?.dateFilter?.startDate
-        ? new Date(reportData.dateFilter.startDate).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+      const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
       const endTag = reportData?.dateFilter?.endDate
-        ? new Date(reportData.dateFilter.endDate).toISOString().split('T')[0]
+        ? formatLocalYMD(reportData.dateFilter.endDate)
         : startTag;
 
       link.setAttribute('download', `Raw_Materials_Report_${startTag}_to_${endTag}.csv`);
@@ -883,6 +923,9 @@ export const ReportsPage: React.FC = () => {
       return reportData.tableItems || [];
     }
     if (activeModule === 'production') {
+      if (isSewnStage && Array.isArray(reportData?.sewnLogItems)) {
+        return reportData.sewnLogItems;
+      }
       if (isFinishingStage && Array.isArray(reportData?.finishingItems)) {
         return reportData.finishingItems;
       }
@@ -894,7 +937,7 @@ export const ReportsPage: React.FC = () => {
       }
     }
     return reportData?.tableItems || [];
-  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage, isAllStages]);
+  }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage, isSewnStage, isAllStages]);
 
   /**
    * Exports Garment Production Report to CSV using the active stage's dynamic columns
@@ -905,6 +948,18 @@ export const ReportsPage: React.FC = () => {
       const items = filteredRows || [];
       if (!items.length) {
         toast.error('No production records found to export for the selected date range');
+        return;
+      }
+
+      if (isSewnStage) {
+        const startYmd = formatLocalYMD(reportData?.dateFilter?.startDate);
+        const endYmd = formatLocalYMD(reportData?.dateFilter?.endDate);
+        const styleLabel =
+          sewnStyleFilter === 'ALL'
+            ? 'All Styles'
+            : sewnStyleOptions.find((o) => o.value === sewnStyleFilter)?.label || 'All Styles';
+        exportDailySewnCsv(items, { startDate: startYmd, endDate: endYmd, styleLabel });
+        toast.success(`Daily Sewn Output CSV exported (${items.length} entries)!`);
         return;
       }
 
@@ -1070,7 +1125,20 @@ export const ReportsPage: React.FC = () => {
     toast.success('Expenses ledger exported to CSV successfully!');
   };
 
-  // Client-side search within table (+ optional IRON/PACK filter on Finishing stage)
+  const sewnStyleOptions = useMemo<SearchableSelectOption[]>(() => {
+    const raw = Array.isArray(reportData?.sewnLogItems) ? reportData.sewnLogItems : [];
+    const seen = new Map<string, string>();
+    for (const r of raw) {
+      if (r.productId && !seen.has(String(r.productId))) {
+        seen.set(String(r.productId), r.garmentName || r.productName || `Style #${r.productId}`);
+      }
+    }
+    const opts: SearchableSelectOption[] = [{ value: 'ALL', label: 'All Styles / Garments' }];
+    seen.forEach((label, value) => opts.push({ value, label }));
+    return opts;
+  }, [reportData?.sewnLogItems]);
+
+  // Client-side search within table (+ optional IRON/PACK or Sewn Style filter)
   const filteredRows = useMemo(() => {
     let list = allRows;
     if (activeModule === 'production' && isFinishingStage && finishingActionFilter !== 'ALL') {
@@ -1078,12 +1146,52 @@ export const ReportsPage: React.FC = () => {
         (row) => String(row?.actionType || '').toUpperCase() === finishingActionFilter
       );
     }
-    if (!searchQuery.trim()) return list;
-    const q = searchQuery.toLowerCase();
-    return list.filter((row) =>
-      Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
-    );
-  }, [allRows, searchQuery, activeModule, isFinishingStage, finishingActionFilter]);
+    if (activeModule === 'production' && isSewnStage && sewnStyleFilter !== 'ALL') {
+      list = list.filter((row) => String(row?.productId || '') === sewnStyleFilter);
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((row) =>
+        Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
+      );
+    }
+    // Recompute Day Total & Cumulative Total dynamically when Sewn Stage is filtered
+    if (activeModule === 'production' && isSewnStage) {
+      const dayTotals = new Map<string, number>();
+      for (const r of list) {
+        const qty = Number(r.sewnQty ?? r.quantity ?? 0);
+        dayTotals.set(r.sewnDate, (dayTotals.get(r.sewnDate) || 0) + qty);
+      }
+      const dayCum = new Map<string, number>();
+      let running = 0;
+      for (const d of Array.from(dayTotals.keys()).sort()) {
+        running += dayTotals.get(d) || 0;
+        dayCum.set(d, running);
+      }
+      return list.map((r) => ({
+        ...r,
+        dayTotalQty: dayTotals.get(r.sewnDate) ?? r.dayTotalQty ?? 0,
+        cumulativeTotalQty: dayCum.get(r.sewnDate) ?? r.cumulativeTotalQty ?? 0,
+      }));
+    }
+    return list;
+  }, [allRows, searchQuery, activeModule, isFinishingStage, finishingActionFilter, isSewnStage, sewnStyleFilter]);
+
+  const sewnKPIs = useMemo(() => {
+    if (!isSewnStage) return null;
+    const rows = filteredRows;
+    const totalSewnQty = rows.reduce((s, r) => s + Number(r.sewnQty ?? r.quantity ?? 0), 0);
+    const activeDaysCount = new Set(rows.map((r) => r.sewnDate).filter(Boolean)).size;
+    const uniqueStylesCount = new Set(rows.map((r) => r.productId).filter(Boolean)).size;
+    const uniqueBatchesCount = new Set(rows.map((r) => r.productionOrderId).filter(Boolean)).size;
+    return {
+      totalSewnQty,
+      totalEntries: rows.length,
+      activeDaysCount,
+      uniqueStylesCount,
+      uniqueBatchesCount,
+    };
+  }, [isSewnStage, filteredRows]);
 
   // Client-side Pagination Math
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
@@ -1908,6 +2016,24 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
 
+            {/* Inline Garment / Style Filter when Sewing Line — Sewn Output is selected */}
+            {activeModule === 'production' && isSewnStage && (
+              <div className="w-full sm:w-48 lg:w-56 min-w-0 shrink-0">
+                <SearchableSelect
+                  value={sewnStyleFilter}
+                  onValueChange={(val) => {
+                    setSewnStyleFilter(val);
+                    setCurrentPage(1);
+                  }}
+                  options={sewnStyleOptions}
+                  placeholder="All Styles / Garments"
+                  searchPlaceholder="Filter style..."
+                  dark={dark}
+                  className="h-8 text-xs rounded-lg w-full font-semibold"
+                />
+              </div>
+            )}
+
             {/* Quick Action Filter (All | IRON | PACK) when Finishing / Packing is selected */}
             {activeModule === 'production' && isFinishingStage && (
               <div className={`inline-flex items-center rounded-lg p-0.5 border text-xs ${dark ? 'bg-zinc-900 border-zinc-800' : 'bg-slate-100 border-slate-200'}`}>
@@ -2233,7 +2359,55 @@ export const ReportsPage: React.FC = () => {
               </>
             )}
 
-            {activeModule === 'production' && (
+            {activeModule === 'production' && isSewnStage && sewnKPIs && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Sewn Output</p>
+                    <Sparkles className="w-3.5 h-3.5 text-purple-500" />
+                  </div>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-purple-600 dark:text-purple-400 font-mono">
+                    {formatQty(sewnKPIs.totalSewnQty)} <span className="text-xs font-medium text-slate-500">Pcs</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Daily Sewing Register Total</p>
+                </div>
+
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Sewn Log Entries</p>
+                    <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                  </div>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-indigo-600 dark:text-indigo-400 font-mono">
+                    {sewnKPIs.totalEntries} <span className="text-xs font-medium text-slate-500">Logs</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Individual LOG_SEWN Entries</p>
+                </div>
+
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Active Sewing Days</p>
+                    <Calendar className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono">
+                    {sewnKPIs.activeDaysCount} <span className="text-xs font-medium text-slate-500">Days</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Days with Recorded Output</p>
+                </div>
+
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Unique Styles / Batches</p>
+                    <Boxes className="w-3.5 h-3.5 text-amber-500" />
+                  </div>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono">
+                    {sewnKPIs.uniqueStylesCount} <span className="text-xs font-medium text-slate-500">Styles</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">{sewnKPIs.uniqueBatchesCount} Cutting Batches</p>
+                </div>
+              </>
+            )}
+
+            {activeModule === 'production' && !isSewnStage && (
               <>
                 {/* Stage 1: Cutting - Total Cut Qty (Yard) */}
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
@@ -2733,6 +2907,36 @@ export const ReportsPage: React.FC = () => {
                   }
 
                   if (activeModule === 'production') {
+                    if (isSewnStage) {
+                      return (
+                        <div
+                          key={row.id || `sewn-${idx}`}
+                          className="p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-xs space-y-2 text-xs select-none"
+                        >
+                          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-zinc-800/80">
+                            <span className="font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400">
+                              #{row.cuttingNo}
+                            </span>
+                            <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono shrink-0">
+                              <Calendar className="size-3" />
+                              <span>{row.sewnDateTime}</span>
+                            </div>
+                          </div>
+                          <div className="font-bold text-slate-900 dark:text-zinc-100 text-xs sm:text-sm">
+                            {row.garmentName || row.productName || '-'}
+                            {row.sku && <span className="ml-1.5 text-[10px] font-mono text-slate-400">({row.sku})</span>}
+                          </div>
+                          <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+                            <span>Operator: {row.operatorName || 'Supervisor'}</span>
+                            <div className="font-mono flex items-center gap-2">
+                              <strong className="text-emerald-600 dark:text-emerald-400">+{formatQty(row.sewnQty ?? row.quantity ?? 0)} Pcs</strong>
+                              <span>Day: {formatQty(row.dayTotalQty || 0)}</span>
+                              <strong className="text-slate-900 dark:text-white">Cum: {formatQty(row.cumulativeTotalQty || 0)}</strong>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
                     if (isFinishingStage || row.rowType === 'FINISHING') {
                       const actType = String(row.actionType || 'IRON').toUpperCase();
                       const isPack = actType === 'PACK';
@@ -3027,7 +3231,7 @@ export const ReportsPage: React.FC = () => {
                       </>
                     )}
 
-                    {activeModule === 'production' && (
+                            {activeModule === 'production' && (
                       <>
                         {productionStageConfig.columns.map((col) => (
                           <th
