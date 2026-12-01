@@ -15,7 +15,7 @@ import { generateCustomerDuesPdf } from '../utils/customerDuesPdf';
 import { generateMaterialProductionPdf, generateGarmentProductionPdf, matchProductionStage, getProductionStageConfig, buildProductionExportFilename, buildUnifiedAllStagesRows } from '../utils/reportPdf';
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import { getRoleBadgeStyle } from './InvoicesPage';
-import { formatQty } from '../lib/utils';
+import { formatQty, formatQty2 } from '../lib/utils';
 import { formatColomboDateTime } from '../utils/dateUtils';
 import { FinancialAuditModal, type FinancialMetricFocus } from '../components/reports/FinancialAuditModal';
 import {
@@ -3262,10 +3262,10 @@ export const ReportsPage: React.FC = () => {
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">{row.name}</td>
                               <td className="py-2.5 px-3 text-center text-slate-500 uppercase text-[10px] whitespace-nowrap">{row.unit}</td>
                               <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                                <span>{Math.max(0, Number(row.currentStock || 0))}</span>
+                                <span>{formatQty2(Math.max(0, Number(row.currentStock || 0)), true)}</span>
                                 {Number(row.deficitQty || 0) > 0 && (
                                   <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-mono text-[10px] font-bold">
-                                    Deficit: -{row.deficitQty}
+                                    Deficit: -{formatQty2(row.deficitQty, true)}
                                   </span>
                                 )}
                               </td>

@@ -1194,6 +1194,7 @@ export const RawMaterialItemsPage: React.FC = () => {
         isOpen={historyModal.isOpen}
         onClose={() => setHistoryModal((prev) => ({ ...prev, isOpen: false }))}
         material={historyModal.material}
+        onStockUpdated={() => fetchItems()}
         onSuccess={async () => {
           // 1. Fetch and update full materials catalog in real-time
           await fetchItems();

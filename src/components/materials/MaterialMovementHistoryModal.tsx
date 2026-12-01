@@ -82,6 +82,7 @@ interface MaterialMovementHistoryModalProps {
   onClose: () => void;
   material: RawMaterialItem | null;
   onSuccess?: () => void; // ⭐ Edit/Delete වූ විට ප්‍රධාන Table එක සහ Balance එක Refresh කිරීමට
+  onStockUpdated?: () => void;
 }
 
 /**
@@ -92,6 +93,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
   onClose,
   material,
   onSuccess,
+  onStockUpdated,
 }) => {
   // Current stock live tracking for instant header update without closing modal
   const [currentAvailableStock, setCurrentAvailableStock] = useState<number>(
@@ -174,6 +176,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       fetchAllMovements(material.id);
       refreshCurrentStockBalance(material.id);
       onSuccess?.(); // ⭐ Main inventory page එකේ stock එකද ක්ෂණිකව update වේ
+      onStockUpdated?.();
     } catch (err: any) {
       toast.error(err.message || 'Failed to delete movement record');
     } finally {
@@ -244,6 +247,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       }
 
       onSuccess?.();
+      onStockUpdated?.();
     } catch (err: any) {
       toast.error(err.message || 'Failed to load movement records');
       setAllMovements([]);
@@ -273,6 +277,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       setReconcileConfirmOpen(false);
       await fetchAllMovements(material.id, activeFilters);
       onSuccess?.();
+      onStockUpdated?.();
     } catch (err: any) {
       toast.error(err.message || 'Failed to reconcile ledger');
     } finally {
@@ -319,6 +324,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       setOpeningModalOpen(false);
       await fetchAllMovements(material.id, activeFilters);
       onSuccess?.();
+      onStockUpdated?.();
     } catch (err: any) {
       toast.error(err?.message || 'Failed to record opening stock adjustment');
     } finally {
@@ -422,6 +428,9 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   if (!material) return null;
 
+  const activeDeficitQty =
+    summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0);
+
   const renderBadge = (type: MovementRecord['movementType']) => {
     switch (type) {
       case 'STOCK_IN':
@@ -473,17 +482,19 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
               <DialogTitle>Stock Movement & Audit Log</DialogTitle>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleOpenOpeningModal}
-                disabled={loading}
-                className="h-7 text-[11px] gap-1 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
-              >
-                <Plus className="size-3" />
-                Add Opening / Adjust Stock
-              </Button>
+              {activeDeficitQty <= 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleOpenOpeningModal}
+                  disabled={loading}
+                  className="h-7 text-[11px] gap-1 border-indigo-200 dark:border-indigo-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+                >
+                  <Plus className="size-3" />
+                  Add Opening / Adjust Stock
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -588,16 +599,16 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
               {summary.totalPiecesCut.toLocaleString()} Pcs
             </div>
           </div>
-          {(summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0)) > 0 ? (
+          {activeDeficitQty > 0 ? (
             <div className="rounded-lg border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
                 Stock Deficit (Shortage)
               </div>
               <div className="font-mono font-bold text-sm text-rose-700 dark:text-rose-300">
-                -{summary.deficitQty ?? Math.abs(currentAvailableStock)} {material.unit}
+                -{formatQty2(activeDeficitQty, true)} {material.unit}
               </div>
               <div className="text-[10px] text-rose-600/80 dark:text-rose-400/80">
-                Available: 0 {material.unit} • Pending GRN / Opening Stock
+                Available: {formatQty2(summary.availableStock ?? 0, true)} {material.unit} • Pending GRN / Opening Stock
               </div>
             </div>
           ) : (
@@ -606,7 +617,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                 Available Stock
               </div>
               <div className="font-mono font-bold text-sm text-emerald-900 dark:text-emerald-200">
-                {summary.actualBalance ?? currentAvailableStock} {material.unit}
+                {formatQty2(summary.actualBalance ?? currentAvailableStock, true)} {material.unit}
               </div>
             </div>
           )}
@@ -767,7 +778,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                             : 'text-emerald-600 dark:text-emerald-400'
                         }`}
                       >
-                        {isDeduction ? '-' : '+'}{m.quantity} {m.unit || material.unit}
+                        {isDeduction ? '-' : '+'}{formatQty2(m.quantity, true)} {m.unit || material.unit}
                       </span>
                       {m.movementType === 'PRODUCTION_USE' && m.piecesCut ? (
                         <span className="text-[11px] font-mono font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded">
@@ -777,9 +788,9 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                     </div>
 
                     <div className="text-[11px] font-mono text-slate-500">
-                      Stock: {m.previousStock} →{' '}
+                      Stock: {formatQty2(m.previousStock, true)} →{' '}
                       <strong className={m.newStock < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}>
-                        {m.newStock}
+                        {formatQty2(m.newStock, true)}
                       </strong>
                       {m.newStock < 0 && (
                         <span className="ml-1 text-[9px] font-sans font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-1 py-0.5 rounded">
