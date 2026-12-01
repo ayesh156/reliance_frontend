@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -71,10 +71,21 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
   const [materials, setMaterials] = useState<EditMaterialRow[]>([]);
   const [targetProducts, setTargetProducts] = useState<EditTargetProductRow[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `cut-edit-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+  );
 
   // Full hydration when modal opens with order
   useEffect(() => {
     if (open && order) {
+      isSubmittingRef.current = false;
+      idempotencyKeyRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `cut-edit-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
       setProductionDateTime(formatToLocalInputDateTime(order.productionDate || order.createdAt));
       setNotes(order.notes || '');
 
@@ -362,9 +373,10 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
     return null;
   }, [order, materials, targetProducts, rawMaterialsList]);
 
-  // Submit Handler
+  // Submit Handler with synchronous ref lock & session idempotency key
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     if (!order) return;
 
     if (validationError) {
@@ -372,6 +384,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const formattedDate = productionDateTime
@@ -425,6 +438,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
 
       const payload = {
         productionNo: order.productionNo,
+        idempotencyKey: idempotencyKeyRef.current,
         productId: primaryProductId,
         variantId: primaryVariantId,
         targetQuantity: totalCutPieces,
@@ -449,6 +463,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         err?.response?.data?.message || err?.message || 'Failed to update cutting record'
       );
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

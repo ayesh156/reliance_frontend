@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
@@ -115,6 +115,12 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
     },
   ]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `cut-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+  );
 
   // Auto-generate sequential cutting number
   const handleAutoGenerateCuttingNumber = async () => {
@@ -144,6 +150,11 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
    */
   useEffect(() => {
     if (open) {
+      isSubmittingRef.current = false;
+      idempotencyKeyRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `cut-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
       const savedDraftStr = sessionStorage.getItem('CUTTING_FORM_DRAFT');
       if (!editingOrder && savedDraftStr) {
         try {
@@ -531,14 +542,16 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
     return null;
   }, [cuttingNumber, materials, targetProducts, localMaterialsList, editingOrder]);
 
-  // Submit Handler
+  // Submit Handler with synchronous ref lock & session idempotency key
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     if (validationError) {
       toast.warn(validationError);
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const formattedDate = productionDateTime
@@ -617,6 +630,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
       } else {
         await post<any>('/production/cut-batch', {
           productionNo: cuttingNumber.trim(),
+          idempotencyKey: idempotencyKeyRef.current,
           productId: primaryProductId,
           variantId: primaryVariantId,
           targetQuantity: totalCutPieces,
@@ -641,6 +655,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
         err?.response?.data?.message || err?.message || 'Failed to record cutting run'
       );
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

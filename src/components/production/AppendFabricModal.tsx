@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -66,10 +66,21 @@ export const AppendFabricModal: React.FC<AppendFabricModalProps> = ({
   const [targetProducts, setTargetProducts] = useState<AppendTargetProductRow[]>([]);
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `append-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+  );
 
   // Reset form when modal opens
   useEffect(() => {
     if (open && order) {
+      isSubmittingRef.current = false;
+      idempotencyKeyRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `append-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
       setMaterials([
         {
           rowId: `append-mat-${Date.now()}`,
@@ -143,9 +154,10 @@ export const AppendFabricModal: React.FC<AppendFabricModalProps> = ({
     setTargetProducts((prev) => prev.filter((tp) => tp.rowId !== rowId));
   };
 
-  // Submit Handler
+  // Submit Handler with synchronous ref lock & session idempotency key
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     if (!order?.id) return;
 
     // Validate materials
@@ -182,9 +194,11 @@ export const AppendFabricModal: React.FC<AppendFabricModalProps> = ({
         };
       });
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const payload = {
+        idempotencyKey: idempotencyKeyRef.current,
         materials: validMaterials.map((m) => ({
           rawMaterialId: Number(m.rawMaterialId),
           issuedQty: Number(m.issuedQty),
@@ -202,6 +216,7 @@ export const AppendFabricModal: React.FC<AppendFabricModalProps> = ({
     } catch (err: any) {
       toast.error(err?.response?.data?.message || err?.message || 'Failed to append fabric to batch');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
