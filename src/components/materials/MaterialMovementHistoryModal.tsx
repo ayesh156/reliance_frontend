@@ -14,7 +14,7 @@ import {
   type MaterialAuditSummary,
 } from '../../utils/reportPdf';
 import { formatColomboDateTime } from '../../utils/dateUtils';
-import { formatQty2 } from '../../lib/utils';
+import { round2, formatQty2 } from '../../lib/utils';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -377,7 +377,8 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
         currentStock: currentAvailableStock,
       },
       filteredMovements,
-      activeFilters
+      activeFilters,
+      summary
     );
     toast.success('Material Audit CSV exported');
   };
@@ -430,6 +431,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
 
   const activeDeficitQty =
     summary.deficitQty ?? (currentAvailableStock < 0 ? Math.abs(currentAvailableStock) : 0);
+  const otherIn = round2((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0));
 
   const renderBadge = (type: MovementRecord['movementType']) => {
     switch (type) {
@@ -580,8 +582,13 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
               Purchased (+In)
             </div>
             <div className="font-mono font-bold text-sm text-blue-900 dark:text-blue-200">
-              +{formatQty2((summary.totalIn || 0) + (summary.totalAdjustmentsIn || 0), true)} {material.unit}
+              +{formatQty2(summary.totalIn, true)} {material.unit}
             </div>
+            {otherIn > 0 && (
+              <div className="text-[10px] font-mono text-blue-700/80 dark:text-blue-300/80">
+                Adjust / Return: +{formatQty2(otherIn, true)} {material.unit}
+              </div>
+            )}
           </div>
           <div className="rounded-lg border border-amber-200/70 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">

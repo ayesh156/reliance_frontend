@@ -3020,7 +3020,9 @@ export interface MaterialAuditMovementRow {
 
 export interface MaterialAuditSummary {
   totalIn: number;
+  totalPurchasedIn?: number;
   totalAdjustmentsIn?: number;
+  totalAdjustmentsOut?: number;
   totalOut: number;
   totalScrapReturned: number;
   totalPiecesCut: number;
@@ -3133,20 +3135,32 @@ export async function generateMaterialAuditPdf(
 
   const actualBalance = summary.actualBalance ?? summary.currentStock ?? 0;
   const deficitQty = summary.deficitQty ?? (actualBalance < 0 ? Math.abs(actualBalance) : 0);
-  const totalInPlusAdjust = (summary.totalIn || 0) + (summary.totalAdjustmentsIn || 0);
+  const purchasedIn = Number(summary.totalIn || 0);
+  const otherIn =
+    Math.round(
+      (((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0)) + Number.EPSILON) * 100
+    ) / 100;
 
-  const kpiCards = [
-    { label: '1. PURCHASED (+IN)', value: `+${fmtQty(totalInPlusAdjust)} ${unit}` },
+  const kpiCards: Array<{ label: string; value: string; sub?: string }> = [
+    {
+      label: '1. PURCHASED (+IN)',
+      value: `+${fmtQty(purchasedIn)} ${unit}`,
+      sub: otherIn > 0 ? `Adjust/Ret: +${fmtQty(otherIn)} ${unit}` : undefined,
+    },
     { label: '2. CUTTING USED (-OUT)', value: `-${fmtQty(summary.totalOut)} ${unit}` },
     { label: '3. TOTAL PIECES CUT', value: `${Number(summary.totalPiecesCut || 0).toLocaleString()} Pcs` },
     deficitQty > 0
-      ? { label: '4. STOCK DEFICIT', value: `-${fmtQty(deficitQty)} ${unit} (Avail: 0)` }
+      ? {
+          label: '4. STOCK DEFICIT',
+          value: `-${fmtQty(deficitQty)} ${unit}`,
+          sub: `Available: 0.00 ${unit}`,
+        }
       : { label: '4. AVAILABLE STOCK', value: `${fmtQty(actualBalance)} ${unit}` },
   ];
 
   const cardGap = 8;
   const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
-  const cardHeight = 36;
+  const cardHeight = 40;
 
   kpiCards.forEach((card, idx) => {
     const cardX = startX + idx * (cardWidth + cardGap);
@@ -3158,11 +3172,18 @@ export async function generateMaterialAuditPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
     doc.setTextColor(70, 70, 70);
-    doc.text(card.label, cardX + 6, curY + 12);
+    doc.text(card.label, cardX + 6, curY + 11);
 
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
-    doc.text(card.value, cardX + 6, curY + 26);
+    doc.text(card.value, cardX + 6, curY + 24);
+
+    if (card.sub) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.2);
+      doc.setTextColor(95, 95, 95);
+      doc.text(card.sub, cardX + 6, curY + 34);
+    }
   });
 
   curY += cardHeight + 12;
@@ -3206,7 +3227,10 @@ export async function generateMaterialAuditPdf(
       [
         { content: `TOTAL (${movements.length} Logs)`, colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
         {
-          content: `+${fmtQty(totalInPlusAdjust)} / -${fmtQty(summary.totalOut)} ${unit}`,
+          content:
+            otherIn > 0
+              ? `+${fmtQty(purchasedIn)} / -${fmtQty(summary.totalOut)} ${unit}\nAdj/Ret: +${fmtQty(otherIn)} ${unit}`
+              : `+${fmtQty(purchasedIn)} / -${fmtQty(summary.totalOut)} ${unit}`,
           styles: { halign: 'right', fontStyle: 'bold' },
         },
         {
@@ -3277,7 +3301,8 @@ export async function generateMaterialAuditPdf(
 export function exportMaterialAuditCsv(
   material: MaterialAuditMaterialInfo,
   movements: MaterialAuditMovementRow[],
-  dateRange: MaterialAuditDateRange = {}
+  dateRange: MaterialAuditDateRange = {},
+  summary?: MaterialAuditSummary
 ): void {
   const unit = material.unit || 'YARDS';
   const escapeCsv = (val: unknown): string => {
@@ -3321,7 +3346,33 @@ export function exportMaterialAuditCsv(
     ].map(escapeCsv).join(',');
   });
 
-  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+  const summaryLines: string[] = [];
+  if (summary) {
+    const otherInCsv =
+      Math.round(
+        (((summary.totalAdjustmentsIn || 0) + (summary.totalScrapReturned || 0)) + Number.EPSILON) * 100
+      ) / 100;
+    summaryLines.push('');
+    summaryLines.push(
+      ['', '', 'SUMMARY', 'Purchased (+In)', '', `+${Number(summary.totalIn || 0).toFixed(2)}`, unit, '', '', '', '']
+        .map(escapeCsv)
+        .join(',')
+    );
+    if (otherInCsv > 0) {
+      summaryLines.push(
+        ['', '', 'SUMMARY', 'Adjustments / Returns (+)', '', `+${otherInCsv.toFixed(2)}`, unit, '', '', '', '']
+          .map(escapeCsv)
+          .join(',')
+      );
+    }
+    summaryLines.push(
+      ['', '', 'SUMMARY', 'Used in Cutting (-Out)', '', `-${Number(summary.totalOut || 0).toFixed(2)}`, unit, summary.totalPiecesCut, '', '', '']
+        .map(escapeCsv)
+        .join(',')
+    );
+  }
+
+  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows, ...summaryLines].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
