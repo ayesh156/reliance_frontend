@@ -23,30 +23,55 @@ const DialogOverlay = React.forwardRef<
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
+const TOAST_NOTIFICATION_SELECTOR =
+  '[data-toast-notification="true"], .Toastify, [data-sonner-toast], [role="alert"]';
+
 /**
  * DialogContent extended to prevent closing on outside click (forced button-only dismissal)
+ * and to allow floating toast / cheque-due notifications to remain interactive without dismissing the modal.
  */
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, onPointerDownOutside, onEscapeKeyDown, ...props }, ref) => (
+>(({ className, children, onPointerDownOutside, onInteractOutside, onEscapeKeyDown, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
-      // Prevent outside click from dismissing the dialog modal, but allow focus on portaled popovers
+      // Prevent outside click from dismissing the dialog modal, allow portaled popovers,
+      // and ignore interactions targeting floating toast/cheque-due notifications.
       onPointerDownOutside={(e) => {
         const target = e.target as HTMLElement | null;
+        if (target?.closest?.(TOAST_NOTIFICATION_SELECTOR)) {
+          e.preventDefault();
+          return;
+        }
+        onPointerDownOutside?.(e);
         if (target?.closest?.('[data-vaul-no-drag], [data-radix-portal], [data-searchable-select-portal], [role="listbox"], [role="combobox"], input, [data-dialog-portal-element]')) {
           return;
         }
         e.preventDefault();
       }}
+      onInteractOutside={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.(TOAST_NOTIFICATION_SELECTOR)) {
+          e.preventDefault();
+          return;
+        }
+        onInteractOutside?.(e);
+      }}
       // Prevent ESC key from unexpectedly closing in-progress forms
-      onEscapeKeyDown={(e) => e.preventDefault()}
-      // Prevent focus trap from intercepting focus on portaled inputs/popovers
+      onEscapeKeyDown={(e) => {
+        onEscapeKeyDown?.(e);
+        e.preventDefault();
+      }}
+      // Prevent focus trap from intercepting focus on portaled inputs/popovers or toast notifications
       onFocusOutside={(e) => {
         const target = e.target as HTMLElement | null;
+        if (target?.closest?.(TOAST_NOTIFICATION_SELECTOR)) {
+          e.preventDefault();
+          return;
+        }
         if (target?.closest?.('[data-vaul-no-drag], [data-radix-portal], [data-searchable-select-portal], [role="listbox"], [role="combobox"], input, [data-dialog-portal-element]')) {
           return;
         }

@@ -97,10 +97,16 @@ export const SupplierChequeAlert: React.FC = () => {
 
         const toastId = 'supplier-cheque-due-alert';
 
-        // Render persistent custom toast alert
+        // Render persistent custom toast alert with explicit pointer-events-auto & data-toast-notification
+        // so it remains clickable and dismissible even while a Radix Dialog modal is open.
         toast.warn(
           ({ closeToast }) => (
-            <div className="flex flex-col gap-2 p-1 text-slate-800 dark:text-zinc-100 font-sans">
+            <div
+              data-toast-notification="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{ pointerEvents: 'auto' }}
+              className="relative z-[99999] pointer-events-auto flex flex-col gap-2 p-1 text-slate-800 dark:text-zinc-100 font-sans"
+            >
               {/* Header */}
               <div className="flex items-center justify-between pb-1.5 border-b border-amber-200 dark:border-amber-900/50">
                 <div className="flex items-center gap-1.5 font-bold text-xs sm:text-sm text-amber-700 dark:text-amber-400">
@@ -172,7 +178,9 @@ export const SupplierChequeAlert: React.FC = () => {
               <div className="flex items-center justify-between pt-1 border-t border-slate-100 dark:border-zinc-800 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     closeToast?.();
                     navigate('/system/buy-raw-materials');
                   }}
@@ -184,7 +192,11 @@ export const SupplierChequeAlert: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => handleExplicitDismiss(closeToast)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleExplicitDismiss(closeToast);
+                  }}
                   className="px-2.5 py-1 text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded cursor-pointer transition-colors"
                 >
                   Dismiss for Today
@@ -201,6 +213,7 @@ export const SupplierChequeAlert: React.FC = () => {
               <button
                 type="button"
                 aria-label="Close supplier cheque alert"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleExplicitDismiss(closeToast);

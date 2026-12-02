@@ -45,6 +45,10 @@ import { AboutPage } from './pages/storefront/AboutPage';
 import { ContactPage } from './pages/storefront/ContactPage';
 import { ProductDetailPage } from './pages/storefront/ProductDetailPage';
 
+/**
+ * Theme-aware ToastContainer with explicit `pointer-events: auto` so toast & cheque
+ * notifications remain interactive even while a Radix Dialog locks `document.body`.
+ */
 function ThemedToastContainer() {
   const { resolvedTheme } = useTheme();
   return (
@@ -60,9 +64,9 @@ function ThemedToastContainer() {
       draggable
       pauseOnHover
       theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
-      className="!z-[9999] !top-16 sm:!top-4 !right-3 sm:!right-4 !left-3 sm:!left-auto !w-auto max-w-[calc(100vw-24px)]"
-      toastClassName="!w-full sm:!w-auto max-w-[calc(100vw-24px)] sm:max-w-md !rounded-xl"
-      style={{ zIndex: 999999 }}
+      className="!z-[99999] !top-16 sm:!top-4 !right-3 sm:!right-4 !left-3 sm:!left-auto !w-auto max-w-[calc(100vw-24px)] pointer-events-auto"
+      toastClassName="!w-full sm:!w-auto max-w-[calc(100vw-24px)] sm:max-w-md !rounded-xl pointer-events-auto"
+      style={{ zIndex: 99999, pointerEvents: 'auto' }}
     />
   );
 }
