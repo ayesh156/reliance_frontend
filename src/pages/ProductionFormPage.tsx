@@ -357,7 +357,7 @@ export const ProductionFormPage: React.FC = () => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-16">
+    <form noValidate={isEditMode} onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-16">
       {/* ── Page Header Bar (Matching Products Page Visual System) ── */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white dark:bg-zinc-900/60 p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 shadow-xs">
         <div className="flex items-center gap-3.5">
@@ -480,12 +480,12 @@ export const ProductionFormPage: React.FC = () => {
             </label>
             <Input
               type="number"
-              min="1"
+              min={isEditMode ? 0 : 1}
               step="1"
               value={formCompletedQty}
-              onChange={(e) => setFormCompletedQty(Number(e.target.value) || '')}
+              onChange={(e) => setFormCompletedQty(e.target.value === '' ? '' : Number(e.target.value))}
               placeholder="e.g. 100"
-              required
+              required={!isEditMode}
               className="h-10 text-xs font-semibold rounded-xl bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
             />
           </div>

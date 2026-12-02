@@ -64,6 +64,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
 }) => {
   const { resolvedTheme } = useTheme();
   const isDark = darkProp !== undefined ? darkProp : resolvedTheme === 'dark';
+  const [productionNo, setProductionNo] = useState<string>('');
   const [productionDateTime, setProductionDateTime] = useState<string>(
     getCurrentLocalDateTime()
   );
@@ -86,6 +87,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `cut-edit-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+      setProductionNo(order.productionNo || '');
       setProductionDateTime(formatToLocalInputDateTime(order.productionDate || order.createdAt));
       setNotes(order.notes || '');
 
@@ -180,10 +182,20 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         }
       }
 
+      // Best-available order-level piece count for legacy batches whose targetProducts JSON has 0
+      const orderFallbackPieces = Number(
+        order.cutQty ||
+          order.targetQuantity ||
+          order.lineSentQty ||
+          order.sewnQty ||
+          order.completedQty ||
+          0
+      );
+
       if (parsedTargetProducts.length > 0) {
         const loadedTargetProducts: EditTargetProductRow[] = parsedTargetProducts.map(
           (tp: any, idx: number) => {
-            const cutPieces =
+            const rawPieces =
               tp.cutQty !== undefined && tp.cutQty !== null
                 ? Number(tp.cutQty)
                 : tp.plannedQty !== undefined && tp.plannedQty !== null
@@ -191,6 +203,12 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
                 : tp.targetQuantity !== undefined && tp.targetQuantity !== null
                 ? Number(tp.targetQuantity)
                 : '';
+
+            // For single-product legacy batches with 0/missing JSON cutQty, hydrate from order-level piece count
+            const cutPieces =
+              parsedTargetProducts.length === 1 && (!rawPieces || Number(rawPieces) === 0) && orderFallbackPieces > 0
+                ? orderFallbackPieces
+                : rawPieces;
 
             return {
               rowId: `prod-${idx}-${Date.now()}`,
@@ -203,7 +221,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         );
         setTargetProducts(loadedTargetProducts);
       } else if (order.productId) {
-        const cutPieces = order.cutQty || order.targetQuantity || 0;
+        const cutPieces = orderFallbackPieces;
         setTargetProducts([
           {
             rowId: `prod-0-${Date.now()}`,
@@ -317,6 +335,9 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
   // Validation
   const validationError = useMemo((): string | null => {
     if (!order) return 'No cutting record selected for editing';
+    if (!productionNo.trim()) {
+      return 'Cutting No cannot be empty';
+    }
 
     if (materials.length === 0) {
       return 'Please allocate at least one fabric or raw material';
@@ -365,13 +386,14 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         return `Please select a target garment product for Line #${j + 1}`;
       }
       const cQty = Number(prodRow.cutQty);
-      if (prodRow.cutQty === '' || isNaN(cQty) || cQty <= 0) {
-        return `Please enter valid Pieces / Cut Qty for Target Product #${j + 1}`;
+      // Allow 0 pieces (e.g. legacy batches) so Cutting No, date/time, materials, and notes can be edited independently
+      if (prodRow.cutQty !== '' && (isNaN(cQty) || cQty < 0)) {
+        return `Pieces / Cut Qty cannot be negative for Target Product #${j + 1}`;
       }
     }
 
     return null;
-  }, [order, materials, targetProducts, rawMaterialsList]);
+  }, [order, productionNo, materials, targetProducts, rawMaterialsList]);
 
   // Submit Handler with synchronous ref lock & session idempotency key
   const handleSubmit = async (e: React.FormEvent) => {
@@ -437,7 +459,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         sanitizedTargetProducts.length > 0 ? sanitizedTargetProducts[0].variantId : order.variantId;
 
       const payload = {
-        productionNo: order.productionNo,
+        productionNo: productionNo.trim(),
         idempotencyKey: idempotencyKeyRef.current,
         productId: primaryProductId,
         variantId: primaryVariantId,
@@ -454,7 +476,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
       };
 
       await put<any>(`/production/${order.id}`, payload);
-      toast.success(`Cutting #${order.productionNo} updated successfully!`);
+      toast.success(`Cutting #${productionNo.trim()} updated successfully!`);
       onSuccess();
       onOpenChange(false);
     } catch (err: any) {
@@ -482,7 +504,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
               </div>
               <div>
                 <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-                  <span>Edit Cutting #{order.productionNo}</span>
+                  <span>Edit Cutting #{productionNo.trim() || order.productionNo}</span>
                 </DialogTitle>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                   Production Workflow: Raw Material &rarr; Cutting &rarr; Sewing Line &rarr; Wash &rarr; Stock
@@ -491,7 +513,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
             </div>
 
             <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 mr-8">
-              #{order.productionNo}
+              #{productionNo.trim() || order.productionNo}
             </span>
           </div>
 
@@ -501,14 +523,15 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Cutting No</span>
+                  <span>Cutting No <span className="text-rose-500">*</span></span>
                 </label>
-                <span className="text-[10px] text-slate-400 font-mono">Immutable Identifier</span>
+                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono">Editable • Must be unique</span>
               </div>
               <Input
-                value={order.productionNo}
-                disabled
-                className="h-9 text-xs font-mono font-bold bg-slate-100/70 dark:bg-zinc-900/60 rounded-xl cursor-not-allowed"
+                value={productionNo}
+                onChange={(e) => setProductionNo(e.target.value)}
+                placeholder="e.g. PRD-261202001 or 16865-17254"
+                className="h-9 text-xs font-mono font-bold rounded-xl"
               />
             </div>
 
@@ -526,7 +549,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
         </DialogHeader>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-4 sm:pb-5 space-y-5">
             {/* ═════════════════════════════════════════════════════════════════
                 SECTION A: RAW MATERIALS (INPUTS)
@@ -786,19 +809,19 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
 
                         <div className="sm:col-span-4 space-y-1">
                           <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 flex items-center justify-between">
-                            <span>Pieces / Cut Qty <span className="text-rose-500">*</span></span>
+                            <span>Pieces / Cut Qty</span>
                             <span className="text-[10px] font-mono text-emerald-600 font-bold">PIECES</span>
                           </label>
                           <Input
                             type="number"
-                            min={1}
+                            min={0}
                             placeholder="e.g. 100"
                             value={prodRow.cutQty}
                             onChange={(e) =>
                               handleTargetProductChange(
                                 pIdx,
                                 'cutQty',
-                                e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 1)
+                                e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0)
                               )
                             }
                             className="h-9 text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400"
