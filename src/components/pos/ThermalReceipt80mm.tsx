@@ -95,13 +95,16 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
 
   // Return Bill Ledger Specifics
   const refundedCashAmount = Number(order.refundedCashAmount || 0);
-  const creditApplied = Math.abs(total) - refundedCashAmount;
+  const creditApplied = Math.max(0, Math.abs(total) - refundedCashAmount);
+  const isCashRefundReturn = isReturnBill && refundedCashAmount > 0 && creditApplied <= 0;
   const previousDueBeforeReturn = updatedBalance + creditApplied;
 
   // Payments and Paid Amount Resolution
   const rawPaid = Number(order.paidAmount);
   const tendered = order.tenderedAmount !== undefined ? Number(order.tenderedAmount) : rawPaid;
-  const paymentMethodLabel = (order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH');
+  const paymentMethodLabel = isCashRefundReturn
+    ? 'CASH REFUND'
+    : ((order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH'));
 
   const paidAmount = !isNaN(rawPaid)
     ? (paymentMethodLabel.includes('CREDIT') && rawPaid === 0 ? 0 : rawPaid)
@@ -484,36 +487,51 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
         </div>
 
         {isReturnBill ? (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Previous Due (Before Return):</span>
-              <span style={{ fontWeight: 700 }}>{formatReceiptPrice(previousDueBeforeReturn)}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
-              <span>Deducted (Return Credit):</span>
-              <span>-{formatReceiptPrice(creditApplied)}</span>
-            </div>
-            {refundedCashAmount > 0 ? (
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>Cash Refunded:</span>
+          refundedCashAmount > 0 && creditApplied <= 0 ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                <span>Cash Refunded to Customer:</span>
                 <span>{formatReceiptPrice(refundedCashAmount)}</span>
               </div>
-            ) : null}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '14px',
-                fontWeight: 900,
-                borderTop: '2px solid #000',
-                paddingTop: '4px',
-                marginTop: '4px',
-              }}
-            >
-              <span>UPDATED OUTSTANDING:</span>
-              <span>{formatReceiptPrice(updatedBalance)}</span>
-            </div>
-          </>
+              {updatedBalance > 0 ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Credit Due (Unchanged):</span>
+                  <span style={{ fontWeight: 700 }}>{formatReceiptPrice(updatedBalance)}</span>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Previous Due (Before Return):</span>
+                <span style={{ fontWeight: 700 }}>{formatReceiptPrice(previousDueBeforeReturn)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                <span>Deducted (Return Credit):</span>
+                <span>-{formatReceiptPrice(creditApplied)}</span>
+              </div>
+              {refundedCashAmount > 0 ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                  <span>Cash Refunded:</span>
+                  <span>{formatReceiptPrice(refundedCashAmount)}</span>
+                </div>
+              ) : null}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '14px',
+                  fontWeight: 900,
+                  borderTop: '2px solid #000',
+                  paddingTop: '4px',
+                  marginTop: '4px',
+                }}
+              >
+                <span>UPDATED OUTSTANDING:</span>
+                <span>{formatReceiptPrice(updatedBalance)}</span>
+              </div>
+            </>
+          )
         ) : (
           <>
             {hasCustomerAccount ? (

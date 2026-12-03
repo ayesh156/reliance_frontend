@@ -188,6 +188,8 @@ export const OrderCreatePage: React.FC = () => {
   const [discountType, setDiscountType] = useState<'FIXED' | 'PERCENT'>('PERCENT');
   const [discountInput, setDiscountInput] = useState<number | ''>('');
   const [orderNotes, setOrderNotes] = useState<string>('');
+  // Explicit Return Settlement Method (CASH = Direct Refund, CREDIT = Settle Customer Credit Due)
+  const [returnPaymentMethod, setReturnPaymentMethod] = useState<'CASH' | 'CREDIT'>('CASH');
 
   // Preview Modal & Mobile Drawer
   const [previewVariant, setPreviewVariant] = useState<any | null>(null);
@@ -513,7 +515,7 @@ export const OrderCreatePage: React.FC = () => {
    * Retrieve current quantity of variant in active cart
    */
   const getVariantCartQty = (variantId: number): number => {
-    return cart.find((i) => i.variantId === variantId)?.quantity || 0;
+    return cart.find((i) => i.variantId === variantId && (isReturnOrderMode ? i.isReturn : !i.isReturn))?.quantity || 0;
   };
 
   /**
@@ -581,11 +583,12 @@ export const OrderCreatePage: React.FC = () => {
   };
 
   /**
-   * Set specific quantity for variant in cart directly (synchronized with AnimatedInlineQtyInput)
+   * Set specific quantity for variant in cart directly (synchronized with AnimatedInlineQtyInput).
+   * Bypasses warehouse stock upper-bound caps when Return Order mode is active.
    */
   const setVariantQuantity = (variant: CatalogVariantItem, targetQty: number) => {
     if (targetQty <= 0) {
-      setCart((prev) => prev.filter((i) => i.variantId !== variant.id));
+      setCart((prev) => prev.filter((i) => !(i.variantId === variant.id && (isReturnOrderMode ? i.isReturn : !i.isReturn))));
       return;
     }
 
@@ -865,7 +868,8 @@ export const OrderCreatePage: React.FC = () => {
   };
 
   /**
-   * Cart item stepper controls
+   * Cart item stepper controls.
+   * Warehouse stock upper-bound caps apply ONLY to standard non-return sale lines.
    */
   const updateCartItemQty = (index: number, delta: number) => {
     setCart((prev) =>
@@ -873,7 +877,7 @@ export const OrderCreatePage: React.FC = () => {
         .map((item, idx) => {
           if (idx === index) {
             const nextQty = item.quantity + delta;
-            if (nextQty > item.maxStock) {
+            if (!item.isReturn && !isReturnOrderMode && nextQty > item.maxStock) {
               toast.warn(`Only ${item.maxStock} in stock`);
               return item;
             }
@@ -895,7 +899,8 @@ export const OrderCreatePage: React.FC = () => {
   };
 
   /**
-   * Direct numeric inline quantity input apply
+   * Direct numeric inline quantity input apply.
+   * Return items are never capped by warehouse stock.
    */
   const handleApplyDirectCartQty = (index: number) => {
     const parsed = parseFloat(tempQtyInput);
@@ -904,8 +909,8 @@ export const OrderCreatePage: React.FC = () => {
         const next = [...prev];
         const item = next[index];
         if (item) {
-          const clamped = Math.min(item.maxStock, parsed);
-          if (clamped < parsed) {
+          const clamped = (!item.isReturn && !isReturnOrderMode) ? Math.min(item.maxStock, parsed) : parsed;
+          if (!item.isReturn && !isReturnOrderMode && clamped < parsed) {
             toast.warn(`Only ${item.maxStock} available in stock`);
           }
           const updatedDisc = calculateItemDiscount(
@@ -1107,23 +1112,46 @@ export const OrderCreatePage: React.FC = () => {
   const calculatedItemTotalDiscount = saleItemDiscounts;
   const calculatedSubtotal = netSaleBeforeBill;
 
-  // When return is processed on Credit (registered customer or credit invoice), do NOT prompt cash refund
-  const isCreditReturn = Boolean(
-    editingOrder?.paymentMethod === 'CREDIT' ||
-    (customerMode === 'registered' && selectedCustomer)
-  );
-
   const isNetCredit = calculatedTotalAmount < 0;
+  const isReturnSettlement = isReturnOrderMode || isNetCredit;
   const netCreditValue = isNetCredit ? Math.abs(calculatedTotalAmount) : 0;
-  const liveCashRefundAmount = (!isCreditReturn && netCreditValue > 0)
-    ? (previousDue <= 0 ? netCreditValue : Math.max(0, netCreditValue - previousDue))
+
+  // Smart default return settlement method:
+  // Registered customer with outstanding balance > 0 defaults to CREDIT; otherwise CASH refund.
+  useEffect(() => {
+    if (!isReturnSettlement || isEditMode) return;
+    const custBal = selectedCustomer ? Number(selectedCustomer.outstandingBalance || 0) : 0;
+    if (customerMode === 'registered' && selectedCustomer && custBal > 0) {
+      setReturnPaymentMethod('CREDIT');
+    } else {
+      setReturnPaymentMethod('CASH');
+    }
+  }, [isReturnSettlement, customerMode, selectedCustomerId, isEditMode]);
+
+  // Explicit Payment-Method-Driven Return Settlement:
+  // - CASH: Full return value is refunded in cash to customer (previousDue untouched).
+  // - CREDIT: Offsets customer's existing credit balance (previousDue); cashRefundAmount is 0.
+  const isCreditReturn = isReturnSettlement
+    ? returnPaymentMethod === 'CREDIT'
+    : Boolean(editingOrder?.paymentMethod === 'CREDIT' || (customerMode === 'registered' && selectedCustomer));
+
+  const liveCashRefundAmount = (netCreditValue > 0 && !isCreditReturn)
+    ? netCreditValue
     : 0;
   const cashRefundAmount = isCreditReturn ? 0 : (liveCashRefundAmount > 0 ? liveCashRefundAmount : savedRefundedCashAmount);
+  const creditOffsetAmount = (netCreditValue > 0 && isCreditReturn)
+    ? Math.min(Math.max(0, previousDue), netCreditValue)
+    : 0;
+  const remainingCreditAfterReturn = (netCreditValue > 0 && isCreditReturn)
+    ? Math.max(0, Math.round((previousDue - netCreditValue) * 100) / 100)
+    : previousDue;
+  const excessCreditBalance = (netCreditValue > 0 && isCreditReturn && previousDue > 0)
+    ? Math.max(0, Math.round((netCreditValue - previousDue) * 100) / 100)
+    : 0;
 
   // Total Accumulated Credit Due = Previous Due (Old Bills) + Current Net Bill Due - Paid for Current Bill
-  // Signed arithmetic without clamping allows negative return credits to offset previous customer receivables.
   const currentNetBillDue = isNetCredit
-    ? (isCreditReturn || billingMode === 'WHOLESALE' ? calculatedTotalAmount : calculatedTotalAmount)
+    ? (isCreditReturn ? calculatedTotalAmount : 0)
     : Math.max(0, calculatedTotalAmount);
   const totalAccumulatedDue = Math.round((previousDue + currentNetBillDue) * 100) / 100;
 
@@ -1377,6 +1405,7 @@ export const OrderCreatePage: React.FC = () => {
         discountValue: Number(discountInput) || 0,
         totalAmount: calculatedTotalAmount,
         refundedCashAmount: liveCashRefundAmount,
+        paymentMethod: isReturnSettlement ? returnPaymentMethod : undefined,
         notes: structuredNotes,
         items: validItems.map((item) => {
           const lineGross = Number(item.quantity) * Number(item.unitPrice);
@@ -1427,6 +1456,7 @@ export const OrderCreatePage: React.FC = () => {
           discountValue: Number(discountInput) || 0,
           totalAmount: calculatedTotalAmount,
           refundedCashAmount: liveCashRefundAmount,
+          paymentMethod: isReturnSettlement ? returnPaymentMethod : (editingOrder?.paymentMethod || 'CREDIT'),
           notes: structuredNotes,
           items: validItems.map((item) => {
             const lineGross = Number(item.quantity) * Number(item.unitPrice);
@@ -2224,45 +2254,106 @@ export const OrderCreatePage: React.FC = () => {
             </div>
           )}
 
-          {/* Distinct Cash Refund to Customer Highlighted Box (Strictly Hidden for Credit Returns) */}
-          {cashRefundAmount > 0 && !isCreditReturn && (
-            <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 rounded-lg shadow-sm">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-2 w-2 rounded-full bg-rose-600 animate-pulse" />
-                  <span className="text-xs font-bold text-rose-800 dark:text-rose-300 uppercase tracking-wider">
-                    Cash Refund to Customer
-                  </span>
-                </div>
-                <span className="text-base font-black font-mono text-rose-700 dark:text-rose-400">
-                  Rs. {cashRefundAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </span>
+          {/* Explicit Return Settlement Method Selector (Cash Refund vs Credit Settle Due) */}
+          {isReturnSettlement && (
+            <div className="pt-1.5 border-t border-dashed border-slate-200 dark:border-zinc-800 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                Return Settlement Method
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setReturnPaymentMethod('CASH')}
+                  className={`flex items-center justify-center gap-1.5 h-8 py-1 px-2 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+                    returnPaymentMethod === 'CASH'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-2xs ring-1 ring-emerald-500/30'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800/50'
+                  }`}
+                >
+                  <span>Cash (Refund)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReturnPaymentMethod('CREDIT')}
+                  className={`flex items-center justify-center gap-1.5 h-8 py-1 px-2 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+                    returnPaymentMethod === 'CREDIT'
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold shadow-2xs ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800/50'
+                  }`}
+                >
+                  <span>Credit (Settle Due)</span>
+                </button>
               </div>
-              <p className="text-[10px] text-rose-600 dark:text-rose-400/80 mt-1">
-                Net credit exceeds any previous due balance. Hand over this cash refund amount to the customer.
-              </p>
             </div>
           )}
 
-          {/* Credit Return Adjustment Box: Deducted from new items or customer outstanding balance */}
-          {isCreditReturn && (isNetCredit || effectiveReturnCredit > 0) && (
-            <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-lg shadow-sm">
+          {/* Distinct Cash Refund to Customer Highlighted Box (Explicit CASH Return) */}
+          {cashRefundAmount > 0 && !isCreditReturn && (
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-lg shadow-sm space-y-1">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="flex h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
                   <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider">
-                    {effectiveNetSale > 0 ? 'Return Credit Deducted from Bill' : 'Credit Deducted from Due Balance'}
+                    Cash Refund to Customer
                   </span>
                 </div>
                 <span className="text-base font-black font-mono text-emerald-700 dark:text-emerald-400">
+                  Rs. {cashRefundAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <p className="text-[10px] text-emerald-700 dark:text-emerald-400/80">
+                Direct cash payout to customer • Existing credit balance unchanged
+              </p>
+              {selectedCustomer && previousDue > 0 && (
+                <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-zinc-300 pt-1 border-t border-emerald-500/20">
+                  <span>Current Credit Due (Unchanged):</span>
+                  <span className="font-mono font-bold">Rs. {previousDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Credit Return Settlement Preview Box */}
+          {isCreditReturn && (isNetCredit || effectiveReturnCredit > 0) && (
+            <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-800 rounded-lg shadow-sm space-y-1">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
+                  <span className="text-xs font-bold text-indigo-800 dark:text-indigo-300 uppercase tracking-wider">
+                    {effectiveNetSale > 0 ? 'Return Credit Deducted from Bill' : 'Credit Settlement Preview'}
+                  </span>
+                </div>
+                <span className="text-base font-black font-mono text-indigo-700 dark:text-indigo-400">
                   - Rs. {effectiveReturnCredit.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span>
               </div>
-              <p className="text-[10px] text-emerald-700 dark:text-emerald-300/80 mt-1">
-                {effectiveNetSale >= effectiveReturnCredit
-                  ? 'Net return credit is automatically deducted from newly purchased items in this bill. No cash refund issued on credit.'
-                  : 'Return credit is credited toward customer account ledger to offset existing receivables (Previous Due). No physical cash payout.'}
-              </p>
+              {effectiveNetSale <= 0 && (
+                <div className="space-y-0.5 text-[10.5px] pt-1 border-t border-indigo-500/20">
+                  <div className="flex justify-between text-slate-600 dark:text-zinc-300">
+                    <span>Previous Credit Due:</span>
+                    <span className="font-mono font-bold">Rs. {Math.max(0, previousDue).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="flex justify-between text-indigo-700 dark:text-indigo-300 font-semibold">
+                    <span>Settled / Deducted from Credit:</span>
+                    <span className="font-mono font-bold">- Rs. {creditOffsetAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-900 dark:text-white font-bold pt-0.5 border-t border-indigo-500/20">
+                    <span>Remaining Credit Due:</span>
+                    <span className="font-mono">Rs. {remainingCreditAfterReturn.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  {excessCreditBalance > 0 && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-300 font-semibold text-[10px]">
+                      <span>Credit Cleared • Advance Balance:</span>
+                      <span className="font-mono">Rs. {excessCreditBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+              {(customerMode !== 'registered' || !selectedCustomer || previousDue <= 0) && effectiveNetSale <= 0 && (
+                <div className="mt-1 px-2 py-1 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 text-[9.5px] font-medium leading-tight">
+                  No previous credit balance found — switch to Cash to issue a direct cash refund.
+                </div>
+              )}
             </div>
           )}
 
@@ -2475,9 +2566,11 @@ export const OrderCreatePage: React.FC = () => {
                   <div
                     key={v.id}
                     className={`flex flex-col text-left rounded-xl border p-2 transition-all group relative overflow-hidden bg-white dark:bg-zinc-950 ${
-                      v.stock <= 0
+                      v.stock <= 0 && !isReturnOrderMode
                         ? 'opacity-40 border-slate-200 dark:border-zinc-800'
-                        : 'border-slate-200 dark:border-zinc-800 hover:border-indigo-500 hover:shadow-md'
+                        : isReturnOrderMode
+                          ? 'border-rose-200 dark:border-rose-900/50 hover:border-rose-500 hover:shadow-md'
+                          : 'border-slate-200 dark:border-zinc-800 hover:border-indigo-500 hover:shadow-md'
                     }`}
                   >
                     {/* Preview Modal Trigger (Eye icon top-left) */}
@@ -2555,6 +2648,7 @@ export const OrderCreatePage: React.FC = () => {
 
                       <AnimatedInlineQtyInput
                         maxStock={v.stock}
+                        allowUnlimited={isReturnOrderMode}
                         currentQty={cartQty}
                         onApplyQty={(qty) => setVariantQuantity(v, qty)}
                         productName={v.productName}
@@ -2650,6 +2744,7 @@ export const OrderCreatePage: React.FC = () => {
         open={previewModalOpen}
         onOpenChange={setPreviewModalOpen}
         variant={previewVariant}
+        allowUnlimited={isReturnOrderMode}
         currentCartQty={previewVariant ? getVariantCartQty(previewVariant.id) : 0}
         onApplyQty={(qty) => {
           if (previewVariant) {
@@ -2974,6 +3069,7 @@ export const OrderCreatePage: React.FC = () => {
           unitPrice={cart[splittingItemIndex].unitPrice}
           totalQuantity={cart[splittingItemIndex].quantity}
           initialReason={cart[splittingItemIndex].returnReason || 'UNSOLD'}
+          isReturnBillMode={isReturnOrderMode}
           onConfirmSplit={handleConfirmReturnSplit}
         />
       )}

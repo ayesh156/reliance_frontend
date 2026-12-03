@@ -383,12 +383,13 @@ export const generateCustomerInvoiceWhatsAppMessage = (
     );
   }
 
-  const creditApplied = Math.abs(Number(order.totalAmount || 0)) - (Number(order.refundedCashAmount) || 0);
+  const creditApplied = Math.max(0, Math.abs(Number(order.totalAmount || 0)) - (Number(order.refundedCashAmount) || 0));
   const updatedBalance = Number(authoritativeCustomerBalance || 0);
   const prevDue = updatedBalance + creditApplied;
   const trueReturnCreditApplied = creditApplied;
   const returnCreditApplied = creditApplied;
   const refundedCashAmount = Number(order.refundedCashAmount || 0);
+  const isCashRefundReturn = isReturnBill && refundedCashAmount > 0 && creditApplied <= 0;
   const customerOutstanding = updatedBalance;
   const prevDueBeforeReturn = prevDue;
   const newOutstandingDue = updatedBalance;
@@ -408,7 +409,7 @@ export const generateCustomerInvoiceWhatsAppMessage = (
   text += `*Customer:* ${custName}\n`;
   if (custPhone) text += `*Contact:* ${custPhone}\n`;
   if (custAddr && custAddr !== '-') text += `*Address / City:* ${custAddr}\n`;
-  text += `*Payment Method:* ${paymentMethod}\n`;
+  text += `*Payment Method:* ${isCashRefundReturn ? 'CASH REFUND' : paymentMethod}\n`;
   text += `-------------------------------------------\n\n`;
   text += isReturnBill ? `*RETURNED ITEMS:*\n` : `*PURCHASED ITEMS:*\n`;
   text += `${itemsList || '- No items recorded -'}\n\n`;
@@ -416,10 +417,19 @@ export const generateCustomerInvoiceWhatsAppMessage = (
   if (isReturnBill) {
     text += `-------------------------------------------\n`;
     text += `*Total Return Value:* Rs. ${Math.abs(Number(order.totalAmount || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-    text += `*Previous Due (Before Return):* Rs. ${prevDue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-    text += `*Deducted from Previous Due:* Rs. ${creditApplied.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-    text += `*Refunded Cash:* Rs. ${(Number(order.refundedCashAmount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-    text += `*New Outstanding Due:* Rs. ${updatedBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+    if (isCashRefundReturn) {
+      text += `*Cash Refunded to Customer:* Rs. ${refundedCashAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      if (updatedBalance > 0) {
+        text += `*Credit Due (Unchanged):* Rs. ${updatedBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      }
+    } else {
+      text += `*Previous Due (Before Return):* Rs. ${prevDue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      text += `*Deducted from Previous Due:* Rs. ${creditApplied.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      if (refundedCashAmount > 0) {
+        text += `*Cash Refunded (If Any):* Rs. ${refundedCashAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      }
+      text += `*New Outstanding Due:* Rs. ${updatedBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+    }
   } else if (hasReturns) {
     text += `-------------------------------------------\n`;
     text += `*ITEM RETURN ADJUSTMENT HISTORY:*\n`;

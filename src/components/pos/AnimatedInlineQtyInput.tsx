@@ -5,6 +5,8 @@ import { toast } from 'react-toastify';
 export interface AnimatedInlineQtyInputProps {
   /** Maximum available inventory units in warehouse/stock */
   maxStock: number;
+  /** When true (Return Bill mode), bypasses warehouse stock upper-bound caps and 0-stock blocks */
+  allowUnlimited?: boolean;
   /** Current quantity already assigned in the order cart */
   currentQty?: number;
   /** Callback invoked when the user confirms or submits a new quantity */
@@ -38,6 +40,7 @@ export interface AnimatedInlineQtyInputProps {
  */
 export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
   maxStock,
+  allowUnlimited = false,
   currentQty = 0,
   onApplyQty,
   className = '',
@@ -104,7 +107,7 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
       return;
     }
 
-    if (parsed > maxStock) {
+    if (!allowUnlimited && parsed > maxStock) {
       toast.warn(`Only ${maxStock} in stock for ${productName}. Clamped to maximum.`);
       onApplyQty(maxStock);
       setIsExpanded(false);
@@ -118,7 +121,7 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
   const handleTriggerClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (maxStock <= 0) {
+    if (!allowUnlimited && maxStock <= 0) {
       toast.error(`"${productName}" is out of stock`);
       return;
     }
@@ -148,7 +151,7 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
         >
           {/* Top: Current Stock text (Never breaks into 2 lines on the left) */}
           <div className="text-[10px] font-mono font-semibold text-slate-600 dark:text-zinc-300 text-center w-full truncate">
-            Current Stock: {maxStock}
+            {allowUnlimited ? `Return Qty (Stock: ${maxStock})` : `Current Stock: ${maxStock}`}
           </div>
 
           {/* Centered Numerical Input bounded with Cancel and OK buttons */}
@@ -169,7 +172,7 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
               ref={inputRef}
               type="number"
               min="0"
-              max={maxStock}
+              max={allowUnlimited ? undefined : maxStock}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={(e) => {

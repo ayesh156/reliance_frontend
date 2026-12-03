@@ -73,15 +73,18 @@ export const generatePrintableInvoiceHtml = (
     // Detect wholesale transactions cleanly
     const isWholesale = order.source === 'POS_WHOLESALE' || order.orderType === 'WHOLESALE';
 
-    const paymentMethodLabel = order.paymentMethod 
-      ? order.paymentMethod.toUpperCase() 
-      : (isWholesale ? 'WHOLESALE CREDIT' : 'CASH');
-
     const isReturnBill = Boolean(order.isReturnBill === true || Number(order.totalAmount) < 0);
-    const creditApplied = Math.abs(Number(order.totalAmount || 0)) - (Number(order.refundedCashAmount) || 0);
+    const refundedCashAmount = Number(order.refundedCashAmount || 0);
+    const creditApplied = Math.max(0, Math.abs(Number(order.totalAmount || 0)) - refundedCashAmount);
+    const isCashRefundReturn = isReturnBill && refundedCashAmount > 0 && creditApplied <= 0;
     const trueReturnCreditApplied = creditApplied;
     const returnCreditApplied = creditApplied;
-    const refundedCashAmount = Number(order.refundedCashAmount || 0);
+
+    const paymentMethodLabel = isCashRefundReturn
+      ? 'CASH REFUND'
+      : (order.paymentMethod
+        ? order.paymentMethod.toUpperCase()
+        : (isWholesale ? 'WHOLESALE CREDIT' : 'CASH'));
 
     const invoiceHeading = isReturnBill ? 'RETURN INVOICE' : (isWholesale ? 'WHOLESALE INVOICE' : 'INVOICE');
 
@@ -933,6 +936,18 @@ export const generatePrintableInvoiceHtml = (
                   <td class="label">Total Return Value</td>
                   <td class="value">Rs ${Math.abs(Number(order.totalAmount || total)).toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
                 </tr>
+                ${isCashRefundReturn ? `
+                <tr style="border-top: 1px dashed #888;">
+                  <td class="label" style="padding-top: 5px; font-weight: 700; color: #059669;">Cash Refunded to Customer:</td>
+                  <td class="value" style="padding-top: 5px; font-weight: 700; color: #059669;">Rs ${refundedCashAmount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
+                </tr>
+                ${updatedBalance > 0 ? `
+                <tr>
+                  <td class="label" style="padding-top: 2px;">Credit Due (Unchanged):</td>
+                  <td class="value" style="padding-top: 2px;">Rs ${updatedBalance.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
+                </tr>
+                ` : ''}
+                ` : `
                 <tr style="border-top: 1px dashed #888;">
                   <td class="label" style="padding-top: 5px;">Previous Due (Before Return):</td>
                   <td class="value" style="padding-top: 5px;">Rs ${prevDue.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
@@ -941,14 +956,17 @@ export const generatePrintableInvoiceHtml = (
                   <td class="label" style="padding-top: 2px; font-weight: 600; color: #059669;">Deducted from Previous Due:</td>
                   <td class="value" style="padding-top: 2px; font-weight: 600; color: #059669;">- Rs ${creditApplied.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
                 </tr>
+                ${refundedCashAmount > 0 ? `
                 <tr>
-                  <td class="label" style="font-weight: 600; color: ${(Number(order.refundedCashAmount) || 0) > 0 ? '#b91c1c' : '#374151'};">Cash Refunded (If Any):</td>
-                  <td class="value" style="font-weight: 600; color: ${(Number(order.refundedCashAmount) || 0) > 0 ? '#b91c1c' : '#374151'};">Rs ${(Number(order.refundedCashAmount) || 0).toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
+                  <td class="label" style="font-weight: 600; color: #b91c1c;">Cash Refunded (If Any):</td>
+                  <td class="value" style="font-weight: 600; color: #b91c1c;">Rs ${refundedCashAmount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
                 </tr>
+                ` : ''}
                 <tr class="cumulative-row">
                   <td class="label">Updated Outstanding Balance:</td>
                   <td class="value">Rs ${updatedBalance.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td>
                 </tr>
+                `}
                 ` : `
                 <!-- 3. Net Bill Total -->
                 <tr class="total-row">

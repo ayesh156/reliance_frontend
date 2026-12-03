@@ -301,13 +301,16 @@ export const generate80mmThermalReceiptHtml = (
 
   // Return Bill Ledger Specifics
   const refundedCashAmount = Number(order.refundedCashAmount || 0);
-  const creditApplied = Math.abs(total) - refundedCashAmount;
+  const creditApplied = Math.max(0, Math.abs(total) - refundedCashAmount);
+  const isCashRefundReturn = isReturnBill && refundedCashAmount > 0 && creditApplied <= 0;
   const previousDueBeforeReturn = updatedBalance + creditApplied;
 
   // Payments and Paid Amount Resolution
   const rawPaid = Number(order.paidAmount);
   const tendered = order.tenderedAmount !== undefined ? Number(order.tenderedAmount) : rawPaid;
-  const paymentMethodLabel = (order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH');
+  const paymentMethodLabel = isCashRefundReturn
+    ? 'CASH REFUND'
+    : ((order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH'));
 
   const paidAmount = !isNaN(rawPaid)
     ? (paymentMethodLabel.includes('CREDIT') && rawPaid === 0 ? 0 : rawPaid)
@@ -744,6 +747,17 @@ export const generate80mmThermalReceiptHtml = (
 
       ${isReturnBill ? `
       <!-- Return Bill Financial Ledger -->
+      ${refundedCashAmount > 0 && creditApplied <= 0 ? `
+      <div class="flex-between" style="font-weight: 800;">
+        <span>Cash Refunded to Customer:</span>
+        <span style="text-align: right; white-space: nowrap;">${formatReceiptPrice(refundedCashAmount)}</span>
+      </div>
+      ${updatedBalance > 0 ? `
+      <div class="flex-between">
+        <span>Credit Due (Unchanged):</span>
+        <span style="font-weight: 700; text-align: right; white-space: nowrap;">${formatReceiptPrice(updatedBalance)}</span>
+      </div>` : ''}
+      ` : `
       <div class="flex-between">
         <span>Previous Due (Before Return):</span>
         <span style="font-weight: 700; text-align: right; white-space: nowrap;">${formatReceiptPrice(previousDueBeforeReturn)}</span>
@@ -761,6 +775,7 @@ export const generate80mmThermalReceiptHtml = (
         <span>UPDATED OUTSTANDING:</span>
         <span style="text-align: right; white-space: nowrap;">${formatReceiptPrice(updatedBalance)}</span>
       </div>
+      `}
       ` : `
       <!-- Standard Invoice Financial Ledger -->
       ${hasCustomerAccount ? `

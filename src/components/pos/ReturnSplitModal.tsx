@@ -25,6 +25,8 @@ export interface ReturnSplitModalProps {
   originalQty?: number;
   initialReason?: 'UNSOLD' | 'DAMAGED';
   currentReturnReason?: 'UNSOLD' | 'DAMAGED';
+  /** When true (pure Return Bill mode), allows any positive return quantity (>= 1) without upper-bound capping */
+  isReturnBillMode?: boolean;
   onConfirmSplit?: (returnQty: number, returnReason: 'UNSOLD' | 'DAMAGED') => void;
   onConfirm?: (returnQty: number, returnReason: 'UNSOLD' | 'DAMAGED') => void;
 }
@@ -42,6 +44,7 @@ export const ReturnSplitModal: React.FC<ReturnSplitModalProps> = ({
   originalQty,
   initialReason,
   currentReturnReason,
+  isReturnBillMode = false,
   onConfirmSplit,
   onConfirm,
 }) => {
@@ -74,8 +77,12 @@ export const ReturnSplitModal: React.FC<ReturnSplitModalProps> = ({
   const returnCredit = returnQty * unitPrice;
   const keptValue = keptQty * unitPrice;
 
+  /**
+   * Apply a quick preset quantity; unbounded when in pure Return Bill mode,
+   * otherwise capped at the line's purchased quantity (never warehouse stock).
+   */
   const handleApplyPreset = (qty: number) => {
-    const clamped = Math.max(1, Math.min(effectiveQty, qty));
+    const clamped = isReturnBillMode ? Math.max(1, qty) : Math.max(1, Math.min(effectiveQty, qty));
     setReturnQty(clamped);
   };
 
@@ -131,12 +138,12 @@ export const ReturnSplitModal: React.FC<ReturnSplitModalProps> = ({
             <Input
               type="number"
               min={1}
-              max={effectiveQty}
+              max={isReturnBillMode ? undefined : effectiveQty}
               value={returnQty}
               onChange={(e) => {
                 const val = parseInt(e.target.value, 10);
                 if (!isNaN(val)) {
-                  setReturnQty(Math.max(1, Math.min(effectiveQty, val)));
+                  setReturnQty(isReturnBillMode ? Math.max(1, val) : Math.max(1, Math.min(effectiveQty, val)));
                 } else if (e.target.value === '') {
                   setReturnQty(1);
                 }

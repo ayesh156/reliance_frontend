@@ -17,6 +17,8 @@ export interface ProductPreviewModalProps {
   variant: any | null;
   currentCartQty?: number;
   onApplyQty: (qty: number) => void;
+  /** When true (Return Bill mode), removes warehouse stock upper-bound cap */
+  allowUnlimited?: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ export const ProductPreviewModal: React.FC<ProductPreviewModalProps> = ({
   variant,
   currentCartQty = 0,
   onApplyQty,
+  allowUnlimited = false,
 }) => {
   if (!variant) return null;
 
@@ -69,7 +72,7 @@ export const ProductPreviewModal: React.FC<ProductPreviewModalProps> = ({
 
   /**
    * Synchronizes numerical input changes immediately with parent order state.
-   * Auto-clamps between 0 and maximum available stock.
+   * Auto-clamps between 0 and maximum available stock unless allowUnlimited (Return Mode) is active.
    */
   const handleQtyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
@@ -80,7 +83,7 @@ export const ProductPreviewModal: React.FC<ProductPreviewModalProps> = ({
     const parsed = parseInt(raw, 10);
     if (!isNaN(parsed) && parsed >= 0) {
       const maxStock = Number(variant.stock || 0);
-      const targetQty = Math.min(maxStock, parsed);
+      const targetQty = allowUnlimited ? parsed : Math.min(maxStock, parsed);
       onApplyQty(targetQty);
     }
   };
@@ -112,14 +115,14 @@ export const ProductPreviewModal: React.FC<ProductPreviewModalProps> = ({
   };
 
   /**
-   * Increments quantity by 1 within stock limits and updates cart instantly
+   * Increments quantity by 1 within stock limits (bypassed in Return Mode) and updates cart instantly
    */
   const handleIncrement = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     const maxStock = Number(variant.stock || 0);
     const current = parseInt(qtyValue, 10) || 0;
-    if (current >= maxStock) return;
+    if (!allowUnlimited && current >= maxStock) return;
     const next = current + 1;
     setQtyValue(String(next));
     onApplyQty(next);
