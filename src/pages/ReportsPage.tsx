@@ -1090,7 +1090,7 @@ export const ReportsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `cheque-ledger-${activeChequeTab.toLowerCase()}-${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `cheque-ledger-${activeChequeTab.toLowerCase()}-${formatLocalYMD(new Date())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1117,7 +1117,7 @@ export const ReportsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `expenses-ledger-${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `expenses-ledger-${formatLocalYMD(new Date())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1206,7 +1206,7 @@ export const ReportsPage: React.FC = () => {
    *  1. Total Cut Pieces: Sum of cutQty
    *  2. In Sewing Line (WIP): Sum of (cutQty - sewnQty) for active lines
    *  3. Total Sewn Output: Sum of sewnQty
-   *  4. In Wash / Washed: Sum of sentToWashQty + washedQty
+   *  4. In Wash / Washed: Deduplicated max(sentToWashQty, washedQty) per batch (no double-counting)
    *  5. Ironed & Packed: Aggregate values from finishLogs / completedQty
    *  6. Fully Finished / Synced: Sum of completedQty synced to inventory
    */
@@ -1301,7 +1301,7 @@ export const ReportsPage: React.FC = () => {
       : batchRows.reduce((sum, row) => {
           const sentWash = Number(row.sentToWashQty || 0);
           const washed = Number(row.washedQty || 0);
-          return sum + sentWash + washed;
+          return sum + Math.max(sentWash, washed);
         }, 0);
 
     const allStagesIronedQty = isAllStages

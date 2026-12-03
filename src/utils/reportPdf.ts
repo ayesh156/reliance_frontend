@@ -45,6 +45,34 @@ import {
 import { parseChequeMetadata } from './chequeParser';
 import { formatColomboDateTime } from './dateUtils';
 
+/**
+ * Formats a Date or ISO timestamp strictly as YYYY-MM-DD in Asia/Colombo (+05:30)
+ * to prevent UTC midnight shifting (e.g. 2026-11-01T00:00:00+05:30 -> 2026-10-31).
+ */
+export function formatLocalYMD(dt?: string | Date | null): string {
+  if (typeof dt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dt.trim())) {
+    return dt.trim();
+  }
+  const d = dt ? (dt instanceof Date ? dt : new Date(dt)) : new Date();
+  const validDate = isNaN(d.getTime()) ? new Date() : d;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(validDate);
+}
+
+/**
+ * Formats integer piece/roll counts with comma grouping and zero decimal places (no trailing .00).
+ */
+export function formatIntCount(val: number): string {
+  return Math.round(Number(val || 0)).toLocaleString('en-LK', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+}
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 3. CHEQUE LEDGER PDF GENERATION & ROW INTERCEPTION
@@ -298,7 +326,7 @@ export async function generateChequeLedgerPdf(
 
   drawStandardReportFooter(doc, 'Cheque Ledger Report', startX, rightMargin);
 
-  const dateTag = new Date().toISOString().split('T')[0];
+  const dateTag = formatLocalYMD(new Date());
   const filename = options.filename || `reliance-cheque-ledger-${dateTag}.pdf`;
   doc.save(filename);
 
@@ -502,7 +530,7 @@ export async function generateMaterialProductionPdf(
 
   drawStandardReportFooter(doc, 'Material & Production Report', startX, rightMargin);
 
-  const dateTag = new Date().toISOString().split('T')[0];
+  const dateTag = formatLocalYMD(new Date());
   const filename = options.filename || `reliance-material-production-${dateTag}.pdf`;
   doc.save(filename);
 
@@ -626,12 +654,12 @@ export function buildProductionExportFilename(
 
   const toYmd = (val?: string | Date | null): string | null => {
     if (!val) return null;
-    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
-    const d = new Date(val);
-    return isNaN(d.getTime()) ? null : d.toISOString().split('T')[0];
+    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return val.trim();
+    const d = val instanceof Date ? val : new Date(val);
+    return isNaN(d.getTime()) ? null : formatLocalYMD(d);
   };
 
-  const todayYmd = new Date().toISOString().split('T')[0];
+  const todayYmd = formatLocalYMD(new Date());
   const startYmd = toYmd(startDate) || todayYmd;
   const endYmd = toYmd(endDate) || startYmd;
   if (
@@ -705,7 +733,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 35,
-          getValue: (r) => formatAmountNum(resolveRollsCount(r)),
+          getValue: (r) => formatIntCount(resolveRollsCount(r)),
           getNumericValue: (r) => resolveRollsCount(r),
         },
         {
@@ -727,7 +755,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 45,
-          getValue: (r) => formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
+          getValue: (r) => formatIntCount(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
           getNumericValue: (r) => Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
         },
         colStatus,
@@ -770,7 +798,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'right',
           isNumeric: true,
           pdfWidth: 54,
-          getValue: (r) => formatAmountNum(Number(r.sewnQty ?? r.quantity ?? 0)),
+          getValue: (r) => formatIntCount(Number(r.sewnQty ?? r.quantity ?? 0)),
           getNumericValue: (r) => Number(r.sewnQty ?? r.quantity ?? 0),
         },
         {
@@ -780,7 +808,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           unit: 'Pcs',
           align: 'right',
           pdfWidth: 56,
-          getValue: (r) => formatAmountNum(Number(r.dayTotalQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.dayTotalQty || 0)),
         },
         {
           key: 'cumulativeTotalQty',
@@ -789,7 +817,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           unit: 'Pcs',
           align: 'right',
           pdfWidth: 56,
-          getValue: (r) => formatAmountNum(Number(r.cumulativeTotalQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.cumulativeTotalQty || 0)),
         },
       ],
     };
@@ -817,7 +845,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 55,
-          getValue: (r) => formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
+          getValue: (r) => formatIntCount(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
           getNumericValue: (r) => Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
         },
         {
@@ -831,7 +859,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           getValue: (r) => {
             const sewn = Number(r.sewnQty || 0);
             const sentWash = Number(r.sentToWashQty || 0);
-            return formatAmountNum(r.washReadyQty !== undefined ? Number(r.washReadyQty) : Math.max(0, sewn - sentWash));
+            return formatIntCount(r.washReadyQty !== undefined ? Number(r.washReadyQty) : Math.max(0, sewn - sentWash));
           },
           getNumericValue: (r) => {
             const sewn = Number(r.sewnQty || 0);
@@ -847,7 +875,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 55,
-          getValue: (r) => formatAmountNum(Number(r.sentToWashQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.sentToWashQty || 0)),
           getNumericValue: (r) => Number(r.sentToWashQty || 0),
         },
         colStatus,
@@ -877,7 +905,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 50,
-          getValue: (r) => formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
+          getValue: (r) => formatIntCount(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
           getNumericValue: (r) => Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
         },
         {
@@ -888,7 +916,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 70,
-          getValue: (r) => formatAmountNum(Number(r.sewnQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.sewnQty || 0)),
           getNumericValue: (r) => Number(r.sewnQty || 0),
         },
         {
@@ -899,7 +927,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 48,
-          getValue: (r) => formatAmountNum(Number(r.sentToWashQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.sentToWashQty || 0)),
           getNumericValue: (r) => Number(r.sentToWashQty || 0),
         },
         {
@@ -914,7 +942,7 @@ export function getProductionStageConfig(stageFilter?: string): {
             const intake = Number(r.lineIntakeQty ?? r.lineSentQty ?? 0);
             const sewn = Number(r.sewnQty || 0);
             const rem = r.remainingToSew !== undefined ? Number(r.remainingToSew) : Math.max(0, intake - sewn);
-            return formatAmountNum(rem);
+            return formatIntCount(rem);
           },
           getNumericValue: (r) => {
             const intake = Number(r.lineIntakeQty ?? r.lineSentQty ?? 0);
@@ -949,7 +977,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 58,
-          getValue: (r) => formatAmountNum(Number(r.sentToWashQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.sentToWashQty || 0)),
           getNumericValue: (r) => Number(r.sentToWashQty || 0),
         },
         {
@@ -960,7 +988,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 56,
-          getValue: (r) => formatAmountNum(Number(r.washedQty || 0)),
+          getValue: (r) => formatIntCount(Number(r.washedQty || 0)),
           getNumericValue: (r) => Number(r.washedQty || 0),
         },
         {
@@ -974,7 +1002,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           getValue: (r) => {
             const sent = Number(r.sentToWashQty || 0);
             const washed = Number(r.washedQty || 0);
-            return formatAmountNum(r.pendingAtWash !== undefined ? Number(r.pendingAtWash) : Math.max(0, sent - washed));
+            return formatIntCount(r.pendingAtWash !== undefined ? Number(r.pendingAtWash) : Math.max(0, sent - washed));
           },
           getNumericValue: (r) => {
             const sent = Number(r.sentToWashQty || 0);
@@ -1087,7 +1115,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 56,
-          getValue: (r) => formatAmountNum(resolveFinishedQty(r)),
+          getValue: (r) => formatIntCount(resolveFinishedQty(r)),
           getNumericValue: (r) => resolveFinishedQty(r),
         },
         {
@@ -1098,7 +1126,7 @@ export function getProductionStageConfig(stageFilter?: string): {
           align: 'center',
           isNumeric: true,
           pdfWidth: 56,
-          getValue: (r) => formatAmountNum(r.syncedToStockQty !== undefined ? Number(r.syncedToStockQty) : (r.isStockSynced ? resolveFinishedQty(r) : 0)),
+          getValue: (r) => formatIntCount(r.syncedToStockQty !== undefined ? Number(r.syncedToStockQty) : (r.isStockSynced ? resolveFinishedQty(r) : 0)),
           getNumericValue: (r) => (r.syncedToStockQty !== undefined ? Number(r.syncedToStockQty) : (r.isStockSynced ? resolveFinishedQty(r) : 0)),
         },
         colStatus,
@@ -1149,7 +1177,7 @@ export function getProductionStageConfig(stageFilter?: string): {
         isNumeric: true,
         pdfWidth: 48,
         getValue: (r) =>
-          r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
+          r.rowType === 'FINISHING' ? '—' : formatIntCount(Number(r.lineIntakeQty ?? r.lineSentQty ?? 0)),
         getNumericValue: (r) =>
           r.rowType === 'FINISHING' ? 0 : Number(r.lineIntakeQty ?? r.lineSentQty ?? 0),
       },
@@ -1161,7 +1189,7 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 50,
-        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.sewnQty || 0))),
+        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatIntCount(Number(r.sewnQty || 0))),
         getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : Number(r.sewnQty || 0)),
       },
       {
@@ -1172,7 +1200,7 @@ export function getProductionStageConfig(stageFilter?: string): {
         align: 'center',
         isNumeric: true,
         pdfWidth: 46,
-        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatAmountNum(Number(r.washedQty || 0))),
+        getValue: (r) => (r.rowType === 'FINISHING' ? '—' : formatIntCount(Number(r.washedQty || 0))),
         getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : Number(r.washedQty || 0)),
       },
       {
@@ -1185,10 +1213,10 @@ export function getProductionStageConfig(stageFilter?: string): {
         pdfWidth: 52,
         getValue: (r) => {
           if (r.rowType === 'FINISHING') {
-            return formatAmountNum(Number(r.quantity ?? r.finishedQty ?? 0));
+            return formatIntCount(Number(r.quantity ?? r.finishedQty ?? 0));
           }
           const finVal = resolveFinishedQty(r);
-          return finVal > 0 ? formatAmountNum(finVal) : '—';
+          return finVal > 0 ? formatIntCount(finVal) : '—';
         },
         getNumericValue: (r) => (r.rowType === 'FINISHING' ? 0 : resolveFinishedQty(r)),
       },
@@ -1549,6 +1577,7 @@ export async function generateGarmentProductionPdf(
       },
       showHead: 'everyPage',
       showFoot: 'lastPage',
+      rowPageBreak: 'avoid',
     });
 
     drawStandardReportFooter(doc, 'Garment Production Report (Finishing / Packing)', startX, rightMargin);
@@ -1617,7 +1646,7 @@ export async function generateGarmentProductionPdf(
     : totalSewnOutput;
   const inWashTotal = !isSubsetFiltered && summary.inWashTotal !== undefined
     ? Number(summary.inWashTotal)
-    : rawRows.reduce((s, r) => s + Number(r.sentToWashQty || 0) + Number(r.washedQty || 0), 0);
+    : rawRows.reduce((s, r) => s + Math.max(Number(r.sentToWashQty || 0), Number(r.washedQty || 0)), 0);
   const isAllStagesPdf = !normStageUpper || normStageUpper === 'ALL' || normStageUpper === 'ALL STAGES';
   const finSummary = reportData.finishingSummary || {};
   const finItems = Array.isArray(reportData.finishingItems) ? reportData.finishingItems : [];
@@ -1654,11 +1683,11 @@ export async function generateGarmentProductionPdf(
   // 6-Stage Production Funnel KPI Cards (rendered in 2 rows of 3)
   const kpiCards = [
     { label: '1. TOTAL CUT QTY (YARD)', value: `${formatAmountNum(totalCutPieces)} Yards` },
-    { label: card2Label, value: `${formatAmountNum(card2Value)} Pcs` },
-    { label: card3Label, value: `${formatAmountNum(card3Value)} Pcs` },
-    { label: '4. IN WASH / WASHED', value: `${formatAmountNum(inWashTotal)} Pcs` },
-    { label: '5. TOTAL IRONED', value: `${totalIronedForCard.toLocaleString('en-LK')} Pcs` },
-    { label: '6. TOTAL PACKED', value: `${totalPackedForCard.toLocaleString('en-LK')} Pcs` },
+    { label: card2Label, value: `${formatIntCount(card2Value)} Pcs` },
+    { label: card3Label, value: `${formatIntCount(card3Value)} Pcs` },
+    { label: '4. IN WASH / WASHED', value: `${formatIntCount(inWashTotal)} Pcs` },
+    { label: '5. TOTAL IRONED', value: `${formatIntCount(totalIronedForCard)} Pcs` },
+    { label: '6. TOTAL PACKED', value: `${formatIntCount(totalPackedForCard)} Pcs` },
   ];
 
   const cardGap = 8;
@@ -1720,7 +1749,8 @@ export async function generateGarmentProductionPdf(
           styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const },
         };
       }
-      return { content: formatAmountNum(colSum), styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const } };
+      const formattedSum = col.key === 'cutQtyYards' ? formatAmountNum(colSum) : formatIntCount(colSum);
+      return { content: formattedSum, styles: { halign: (col.align || 'center') as any, fontStyle: 'bold' as const } };
     }
     if (col.key === 'status') {
       const statusSummary =
@@ -1776,6 +1806,7 @@ export async function generateGarmentProductionPdf(
     columnStyles: dynamicColumnStyles,
     showHead: 'everyPage',
     showFoot: 'lastPage',
+    rowPageBreak: 'avoid',
   });
 
   // Render page footers strictly once after table pagination completes
@@ -2339,7 +2370,7 @@ export const extractCleanMaturityDate = (...sources: any[]): string => {
     try {
       const d = new Date(str);
       if (!isNaN(d.getTime())) {
-        return d.toISOString().split('T')[0];
+        return formatLocalYMD(d);
       }
     } catch {}
   }
@@ -2553,7 +2584,7 @@ export async function generateStatementPdf(
   const totalNetOutstanding = customerTotalDue > 0 ? customerTotalDue : Math.max(0, currentBillsDue);
   const previousOldBalance = Math.max(0, Math.round((totalNetOutstanding - currentBillsDue) * 100) / 100);
 
-  const currentDate = new Date().toISOString().split('T')[0];
+  const currentDate = formatLocalYMD(new Date());
 
   // 3. Render Single Copy (Standard Official A4 Statement Layout)
   let curY = 32;
@@ -3073,7 +3104,7 @@ function buildMaterialAuditFilenameStem(
 ): string {
   const code = (material.code || `RM-${material.id}`).replace(/[^a-zA-Z0-9_-]/g, '');
   const start = dateRange?.startDate || 'all';
-  const end = dateRange?.endDate || new Date().toISOString().split('T')[0];
+  const end = dateRange?.endDate || formatLocalYMD(new Date());
   return `reliance-material-audit-${code}-${start}-to-${end}`;
 }
 
@@ -3469,7 +3500,7 @@ export async function generateDailySewnOutputPdf(
   const contentWidth = rightMargin - startX;
 
   const startYmd = filters.startDate || summary.startDate || 'all';
-  const endYmd = filters.endDate || summary.endDate || new Date().toISOString().split('T')[0];
+  const endYmd = filters.endDate || summary.endDate || formatLocalYMD(new Date());
   const dateRangeLabel =
     filters.startDate && filters.endDate
       ? `${filters.startDate} to ${filters.endDate}`
@@ -3705,7 +3736,7 @@ export function exportDailySewnCsv(
   );
 
   const startYmd = filters.startDate || 'all';
-  const endYmd = filters.endDate || new Date().toISOString().split('T')[0];
+  const endYmd = filters.endDate || formatLocalYMD(new Date());
   const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...csvRows].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
