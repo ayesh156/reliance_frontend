@@ -95,16 +95,13 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
 
   // Return Bill Ledger Specifics
   const refundedCashAmount = Number(order.refundedCashAmount || 0);
-  const creditApplied = Math.max(0, Math.abs(total) - refundedCashAmount);
-  const isCashRefundReturn = isReturnBill && refundedCashAmount > 0 && creditApplied <= 0;
+  const creditApplied = Math.abs(total) - refundedCashAmount;
   const previousDueBeforeReturn = updatedBalance + creditApplied;
 
   // Payments and Paid Amount Resolution
   const rawPaid = Number(order.paidAmount);
   const tendered = order.tenderedAmount !== undefined ? Number(order.tenderedAmount) : rawPaid;
-  const paymentMethodLabel = isCashRefundReturn
-    ? 'CASH REFUND'
-    : ((order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH'));
+  const paymentMethodLabel = (order.paymentMethod || '').toUpperCase() || (isWholesale ? 'WHOLESALE CREDIT' : 'CASH');
 
   const paidAmount = !isNaN(rawPaid)
     ? (paymentMethodLabel.includes('CREDIT') && rawPaid === 0 ? 0 : rawPaid)
