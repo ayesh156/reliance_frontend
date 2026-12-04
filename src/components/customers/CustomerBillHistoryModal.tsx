@@ -1842,7 +1842,9 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 shadow-2xs"
                           >
                             <FileText className="size-3 text-amber-600 dark:text-amber-400" />
-                            <span className="font-mono font-bold">Chq #{cq.chequeNumber}</span>
+                            <span className="font-mono font-bold">
+                              Chq #{String(cq.chequeNumber || '').replace(/^(?:(?:Chq|Cheque)\s*#?\s*)+/i, '').trim()}
+                            </span>
                             {cq.bankName !== '-' && <span className="opacity-80">({cq.bankName})</span>}
                             <span className="text-[10px] opacity-75 font-mono">Due: {cq.chequeDate}</span>
                             <span

@@ -398,8 +398,8 @@ export const generateCustomerInvoiceWhatsAppMessage = (
   const titleHeader = isReturnBill
     ? `*RELIANCE CLOTHING - RETURN BILL / CREDIT NOTE*`
     : isWholesale
-    ? `*RELIANCE CLOTHING - WHOLESALE INVOICE*`
-    : `*RELIANCE CLOTHING - INVOICE RECEIPT*`;
+      ? `*RELIANCE CLOTHING - WHOLESALE INVOICE*`
+      : `*RELIANCE CLOTHING - INVOICE RECEIPT*`;
 
   let text = `${titleHeader}\n`;
   text += `-------------------------------------------\n`;
@@ -576,14 +576,14 @@ export const generateCustomerDebtSummaryWhatsAppMessage = (
   const rawMasterReceipts: any[] = Array.isArray(masterReceiptParam)
     ? masterReceiptParam
     : masterReceiptParam
-    ? [masterReceiptParam]
-    : Array.isArray((cust as any)?.masterReceipts)
-    ? (cust as any).masterReceipts
-    : (cust as any)?.masterReceipt
-    ? [(cust as any).masterReceipt]
-    : (cust as any)?.latestReceipt
-    ? [(cust as any).latestReceipt]
-    : [];
+      ? [masterReceiptParam]
+      : Array.isArray((cust as any)?.masterReceipts)
+        ? (cust as any).masterReceipts
+        : (cust as any)?.masterReceipt
+          ? [(cust as any).masterReceipt]
+          : (cust as any)?.latestReceipt
+            ? [(cust as any).latestReceipt]
+            : [];
 
   const buildFullPaymentHistorySection = (receipts: any[]): string => {
     if (!receipts || receipts.length === 0) return '';
@@ -602,7 +602,7 @@ export const generateCustomerDebtSummaryWhatsAppMessage = (
           const day = String(d.getDate()).padStart(2, '0');
           rDateStr = `${y}-${m}-${day}`;
           rTimeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-        } catch {}
+        } catch { }
       }
       const rAmt = Number(r.totalAmount || 0).toLocaleString('en-LK', { minimumFractionDigits: 2 });
       const rMethod = String(r.paymentMethod || 'CASH').toUpperCase();
@@ -663,8 +663,8 @@ export const generateCustomerDebtSummaryWhatsAppMessage = (
       const paymentsList: any[] = Array.isArray(inv.payments)
         ? inv.payments
         : Array.isArray(inv.paymentHistory)
-        ? inv.paymentHistory
-        : [];
+          ? inv.paymentHistory
+          : [];
 
       if (paymentsList.length > 0) {
         // Sort chronologically ascending
@@ -686,7 +686,7 @@ export const generateCustomerDebtSummaryWhatsAppMessage = (
               const pday = String(pd.getDate()).padStart(2, '0');
               pDateStr = `${py}-${pm}-${pday}`;
               pTimeStr = pd.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-            } catch {}
+            } catch { }
           }
           const pAmt = Number(p.amount || 0).toLocaleString('en-LK', { minimumFractionDigits: 2 });
           const pMethod = String(p.method || p.paymentMethod || 'CASH').toUpperCase();
@@ -1029,7 +1029,7 @@ export const generateReturnCreditNoteWhatsAppMessage = (order: any): string => {
       if (typeof current === 'object' && current !== null && Array.isArray(current.returns)) {
         returnsList = current.returns;
       }
-    } catch {}
+    } catch { }
   }
 
   let totalReturnCredit = 0;
@@ -1046,8 +1046,8 @@ export const generateReturnCreditNoteWhatsAppMessage = (order: any): string => {
         const vDesc = item.variantName
           ? ` (${item.variantName})`
           : item.size || item.color
-          ? ` (${item.size || ''}/${item.color || ''})`
-          : '';
+            ? ` (${item.size || ''}/${item.color || ''})`
+            : '';
         const qty = Number(item.returnQty ?? item.quantity ?? 1);
         const refundAmt = Number(item.refundAmount ?? item.amount ?? 0);
         const reason = item.reason ? item.reason.trim() : retReason;
@@ -1239,4 +1239,4 @@ export const generateMasterReceiptWhatsAppMessage = (
   return text;
 };
 
-
+

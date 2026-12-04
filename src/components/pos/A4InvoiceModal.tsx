@@ -41,6 +41,17 @@ const formatReturnDate = (dateInput: string | Date | undefined | null): string =
 const formatReturnDateTime = formatReturnDate;
 
 /**
+ * Normalizes cheque reference text by collapsing duplicated "Chq #" / "Cheque #" prefixes
+ * (e.g., "Chq #Chq #549212" -> "Chq #549212").
+ */
+const sanitizeChequeReference = (rawRef?: string): string | undefined => {
+  if (!rawRef) return undefined;
+  return rawRef
+    .replace(/\b(?:Chq|Cheque)\s*#\s*(?:(?:Chq|Cheque)\s*#\s*)+/gi, 'Chq #')
+    .trim();
+};
+
+/**
  * Generates official A4 invoice HTML document for printing and preview iframe rendering.
  * Enforces responsive viewport styles and fixed table layouts for mobile screens (<=640px)
  * ensuring zero layout shifts, zero clipping, and 100% fit on mobile screens.
@@ -122,7 +133,9 @@ export const generatePrintableInvoiceHtml = (
         const d = p.paymentDate || p.createdAt || order.createdAt;
         const dateStr = formatPaymentDateTime(d);
         const pMethod = String(p.method || 'CASH').toUpperCase();
-        let ref = p.reference || p.transactionId || (p.notes ? String(p.notes) : undefined);
+        let ref = sanitizeChequeReference(
+          p.reference || p.transactionId || (p.notes ? String(p.notes) : undefined)
+        );
         if (pMethod === 'CHEQUE' && p.chequeDate) {
           const matDate = new Date(p.chequeDate).toISOString().slice(0, 10);
           if (ref && !ref.includes('Mat:')) {
@@ -144,9 +157,9 @@ export const generatePrintableInvoiceHtml = (
       order.splitPayments.forEach((s: any) => {
         const d = s.date || order.createdAt;
         const dateStr = formatPaymentDateTime(d);
-        let ref = s.reference || '';
+        let ref = sanitizeChequeReference(s.reference || '') || '';
         if (String(s.method).toUpperCase() === 'CHEQUE') {
-          const chq = s.chequeNumber || '';
+          const chq = String(s.chequeNumber || '').replace(/^(?:(?:Chq|Cheque)\s*#?\s*)+/i, '').trim();
           const bName = s.bankName || '';
           const mat = s.chequeDate ? new Date(s.chequeDate).toISOString().slice(0, 10) : '';
           ref = `Chq #${chq || 'N/A'}${bName ? ` | ${bName}` : ''}${mat ? ` | Mat: ${mat}` : ''}`;
@@ -647,6 +660,28 @@ export const generatePrintableInvoiceHtml = (
             color: #222;
           }
 
+          /* Print Pagination Guards: Repeats table headers and prevents row/block splitting */
+          @media print {
+            thead {
+              display: table-header-group;
+            }
+            tr,
+            .item-row,
+            .payment-row,
+            .return-row,
+            .summary-section,
+            .signature-section,
+            .invoice-footer,
+            .signatures,
+            .footer {
+              break-inside: avoid !important;
+              page-break-inside: avoid !important;
+            }
+          }
+          .payment-timestamp {
+            white-space: nowrap;
+          }
+
           /* Fluid Screen Mode Override: Dynamic content auto-fit */
           @media screen {
             html, body {
@@ -800,7 +835,10 @@ export const generatePrintableInvoiceHtml = (
                     </thead>
                     <tbody>
                       ${splits.map((s: any) => {
-                        const ref = s.chequeNumber ? `Chq #${s.chequeNumber}${s.bankName ? ` (${s.bankName})` : ''}` : (s.reference || '-');
+                        const cleanChq = String(s.chequeNumber || '').replace(/^(?:(?:Chq|Cheque)\s*#?\s*)+/i, '').trim();
+                        const ref = cleanChq
+                          ? `Chq #${cleanChq}${s.bankName ? ` (${s.bankName})` : ''}`
+                          : (sanitizeChequeReference(s.reference) || '-');
                         const dateStr = s.date ? new Date(s.date).toISOString().split('T')[0] : (s.chequeDate ? new Date(s.chequeDate).toISOString().split('T')[0] : '-');
                         return `
                           <tr style="border-bottom: 0.5px solid #eee;">
@@ -841,7 +879,7 @@ export const generatePrintableInvoiceHtml = (
                   : '';
                 const itemDiscount = Number(item.discount || 0);
                 return `
-                <tr>
+                <tr class="item-row">
                   <td class="text-center font-bold" style="color: #555;">${idx + 1}</td>
                   <td class="font-bold nowrap text-left">${styleNo}</td>
                   <td class="text-left" style="white-space: normal; word-break: break-word;">
@@ -883,7 +921,7 @@ export const generatePrintableInvoiceHtml = (
                 ${consolidatedReturns.map((item, idx) => {
                   const varDesc = item.variantName ? ` (${item.variantName})` : '';
                   return `
-                    <tr style="border-bottom: 0.5px solid #eee;">
+                    <tr class="return-row" style="border-bottom: 0.5px solid #eee;">
                       <td style="text-align: center; padding: 3px 2px; color: #555;">${idx + 1}</td>
                       <td style="text-align: left; padding: 3px 4px; font-weight: bold; white-space: nowrap;">${item.returnDateStr}</td>
                       <td style="text-align: left; padding: 3px 4px;">${item.productName}${varDesc} <span style="color: #555;">[${item.reason}]</span></td>
@@ -901,7 +939,7 @@ export const generatePrintableInvoiceHtml = (
           <div class="invoice-closing-block">
             
             <!-- Financial Summary Section with Cumulative Previous Outstanding -->
-            <div class="summary-container">
+            <div class="summary-container summary-section">
               <table class="summary-table">
                 <!-- 1. Bill Calculation -->
                 <tr>
@@ -983,9 +1021,9 @@ export const generatePrintableInvoiceHtml = (
                 <tr>
                   <td colspan="2" style="padding: 2px 0 4px 6px; font-size: 9.5px; color: #374151;">
                     ${itemizedPayments.map((p) => `
-                      <div style="display: flex; justify-content: space-between; padding: 1px 0;">
-                        <span>&bull; ${p.dateTimeStr} | ${p.method}${p.reference ? ` (${p.reference})` : ''}</span>
-                        <span style="font-weight: 600;">Rs ${p.amount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</span>
+                      <div class="payment-row" style="display: flex; justify-content: space-between; gap: 8px; padding: 1px 0;">
+                        <span><span class="payment-timestamp">&bull; ${p.dateTimeStr}</span> | ${p.method}${p.reference ? ` (${p.reference})` : ''}</span>
+                        <span style="font-weight: 600; white-space: nowrap;">Rs ${p.amount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</span>
                       </div>
                     `).join('')}
                   </td>
@@ -1030,7 +1068,7 @@ export const generatePrintableInvoiceHtml = (
             </div>
 
             <!-- Minimalist Signatures Block -->
-            <div class="signatures">
+            <div class="signatures signature-section">
               <div class="sig-line">Customer</div>
               <div class="sig-line">Marketing Officer</div>
               <div class="sig-line">Delivery</div>
@@ -1038,7 +1076,7 @@ export const generatePrintableInvoiceHtml = (
             </div>
 
             <!-- Footer Area -->
-            <div class="footer">
+            <div class="footer invoice-footer">
               <div class="footer-thanks">Thank you for your business</div>
               <div class="footer-policy">Returns and exchanges are valid only for 7 days with original invoice.</div>
             </div>
