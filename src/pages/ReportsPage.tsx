@@ -11,12 +11,14 @@ import { DateRangePicker, type DateRange } from '../components/ui/date-range-pic
 import { SearchableSelect, type SearchableSelectOption } from '../components/ui/searchable-select';
 import { TooltipSimple } from '../components/ui/tooltip';
 import { toast } from 'react-toastify';
+import { exportToXlsx } from '../utils/excelExport';
 import { generateCustomerDuesPdf } from '../utils/customerDuesPdf';
 import {
   generateMaterialProductionPdf,
   generateGarmentProductionPdf,
   generateDailySewnOutputPdf,
-  exportDailySewnCsv,
+  exportDailySewnExcel,
+  generateCustomersDirectoryPdf,
   matchProductionStage,
   getProductionStageConfig,
   buildProductionExportFilename,
@@ -80,6 +82,9 @@ import {
   Droplets,
   PackageCheck,
   User,
+  Users,
+  Phone,
+  MapPin,
   ReceiptText,
   DollarSign,
 } from 'lucide-react';
@@ -107,7 +112,8 @@ type ModuleKey =
   | 'suppliers'
   | 'audit'
   | 'cheques'
-  | 'expenses';
+  | 'expenses'
+  | 'customers';
 
 type PresetKey = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'next_year' | 'custom';
 
@@ -125,10 +131,11 @@ const MODULE_TABS: TabItem[] = [
   { key: 'returns', label: 'Returns & Restock', icon: RotateCcw, description: 'Restocked quantities, refund reasons, cash vs credit adjustments' },
   { key: 'inventory', label: 'Inventory & Valuation', icon: Boxes, description: 'Warehouse stock levels, cost vs retail valuation, low-stock warnings' },
   { key: 'products', label: 'Products & SKUs', icon: ShoppingBag, description: 'Fast/slow moving garment SKUs and category sales distribution' },
+  { key: 'customers', label: 'Customers & Due Balances', icon: Users, description: 'Live reconciled customer due balances, mobile contacts, addresses, and billing volume' },
   { key: 'materials', label: 'Raw Materials Ledger', icon: Layers, description: 'Fabric rolls/yards, weighted average cost, scrap and waste logs' },
   { key: 'production', label: 'Garment Production', icon: Factory, description: 'Production batches, target vs yield efficiency, material consumption' },
   { key: 'suppliers', label: 'Suppliers & GRN', icon: Building2, description: 'Inward goods received notes, purchase totals, and outstanding debt' },
-  { key: 'audit', label: 'Invoice Modifications', icon: FileEdit, description: 'Modified invoice logs, cashier edit frequency, audit trail reconciliations' },
+  { key: 'audit', label: 'Invoice Modifications', icon: FileEdit, description: 'Modified invoice logs, cashier edit frequency, audit trail reconciliations' }
 ];
 
 export const ReportsPage: React.FC = () => {
@@ -172,8 +179,21 @@ export const ReportsPage: React.FC = () => {
   const [downloadingConsolidatedPdf, setDownloadingConsolidatedPdf] = useState<boolean>(false);
   const [downloadingFinancialAuditPdf, setDownloadingFinancialAuditPdf] = useState<boolean>(false);
   const [downloadingCustomerDuesPdf, setDownloadingCustomerDuesPdf] = useState<boolean>(false);
+  const [downloadingCustomersPdf, setDownloadingCustomersPdf] = useState<boolean>(false);
   const [downloadingMaterialPdf, setDownloadingMaterialPdf] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>(() => searchParams.get('search') || '');
+  const [customerDueStatus, setCustomerDueStatus] = useState<'ALL' | 'WITH_DUE' | 'SETTLED'>(() => {
+    const ds = (searchParams.get('dueStatus') || '').toUpperCase();
+    return ds === 'WITH_DUE' || ds === 'SETTLED' ? ds : 'ALL';
+  });
+  const [customerTypeFilter, setCustomerTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>(() => {
+    const ct = (searchParams.get('customerType') || '').toUpperCase();
+    return ct === 'WHOLESALE' || ct === 'RETAIL' ? ct : 'ALL';
+  });
+  const [customerSortBy, setCustomerSortBy] = useState<'due_desc' | 'due_asc' | 'name_asc' | 'billed_desc'>(() => {
+    const sb = (searchParams.get('sortBy') || '').toLowerCase();
+    return sb === 'due_asc' || sb === 'name_asc' || sb === 'billed_desc' ? sb : 'due_desc';
+  });
   const [activeChequeTab, setActiveChequeTab] = useState<'PENDING' | 'REALIZED' | 'BOUNCED' | 'ALL'>(() => {
     const t = (searchParams.get('chequeTab') || '').toUpperCase();
     return (t === 'PENDING' || t === 'REALIZED' || t === 'BOUNCED' || t === 'ALL') ? t : 'PENDING';
@@ -325,6 +345,17 @@ export const ReportsPage: React.FC = () => {
     if (activeModule === 'cheques' && activeChequeTab !== 'PENDING') {
       nextParams.set('chequeTab', activeChequeTab);
     }
+    if (activeModule === 'customers') {
+      if (customerDueStatus !== 'ALL') {
+        nextParams.set('dueStatus', customerDueStatus);
+      }
+      if (customerTypeFilter !== 'ALL') {
+        nextParams.set('customerType', customerTypeFilter);
+      }
+      if (customerSortBy !== 'due_desc') {
+        nextParams.set('sortBy', customerSortBy);
+      }
+    }
     if (selectedUserId !== 'all') {
       nextParams.set('userId', selectedUserId);
     }
@@ -350,6 +381,9 @@ export const ReportsPage: React.FC = () => {
     productionStageFilter,
     productionViewMode,
     activeChequeTab,
+    customerDueStatus,
+    customerTypeFilter,
+    customerSortBy,
     searchQuery,
     searchParams,
     setSearchParams,
@@ -378,13 +412,13 @@ export const ReportsPage: React.FC = () => {
 
   const visibleTabs = useMemo(() => {
     if (isRep) {
-      return MODULE_TABS.filter((t) => t.key === 'sales');
+      return MODULE_TABS.filter((t) => t.key === 'sales' || t.key === 'customers');
     }
     return MODULE_TABS;
   }, [isRep]);
 
   useEffect(() => {
-    if (isRep && activeModule !== 'sales') {
+    if (isRep && activeModule !== 'sales' && activeModule !== 'customers') {
       setActiveModule('sales');
     }
   }, [isRep, activeModule]);
@@ -419,6 +453,11 @@ export const ReportsPage: React.FC = () => {
         params.set('stage', productionStageFilter);
       }
       params.set('viewMode', productionViewMode);
+    }
+    if (activeModule === 'customers') {
+      params.set('dueStatus', customerDueStatus);
+      params.set('customerType', customerTypeFilter);
+      params.set('sortBy', customerSortBy);
     }
 
     if (activePreset === 'custom' && customRange?.from) {
@@ -474,7 +513,7 @@ export const ReportsPage: React.FC = () => {
     fetchReport();
     setSearchQuery('');
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -537,6 +576,7 @@ export const ReportsPage: React.FC = () => {
       else if (t.key === 'production') emoji = '⚙️';
       else if (t.key === 'suppliers') emoji = '🏢';
       else if (t.key === 'audit') emoji = '📝';
+      else if (t.key === 'customers') emoji = '👥';
 
       const Icon = t.icon;
       return {
@@ -624,7 +664,11 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
-  // 4. Date-Range Invoices Excel Sheet Export (Sales Module Specific)
+  /**
+   * 4. Date-Range Invoices Native .xlsx Export (Sales Module Specific)
+   * Generates a real .xlsx workbook with content-aware column widths, string-typed
+   * phone/invoice cells (preventing 7.71E+08 scientific notation), and currency formatting.
+   */
   const handleExportInvoicesExcel = () => {
     try {
       const invoices = reportData?.tableItems || [];
@@ -659,7 +703,7 @@ export const ReportsPage: React.FC = () => {
       let sumPaid = 0;
       let sumDue = 0;
 
-      const rows = invoices.map((inv: any) => {
+      const dataRows = invoices.map((inv: any) => {
         const sub = Number(inv.subtotal || 0);
         const disc = Number(inv.discount || 0);
         const ret = Number(inv.returnedAmount || 0);
@@ -679,71 +723,74 @@ export const ReportsPage: React.FC = () => {
         const invType = inv.orderType || inv.source || 'Retail';
         const custName = inv.customerName || inv.customer?.name || 'Walk-in Customer';
         const custPhone = inv.customerPhone || inv.customer?.phone || '-';
-        const custAddr = inv.customerAddress || inv.customerCity || (inv.customer?.address ? [inv.customer.address, inv.customer.city].filter(Boolean).join(', ') : '-');
+        const custAddr =
+          inv.customerAddress ||
+          inv.customerCity ||
+          (inv.customer?.address ? [inv.customer.address, inv.customer.city].filter(Boolean).join(', ') : '-');
         const itemsQty = inv.itemsDetail || (inv.itemCount ? `${inv.itemCount} item(s)` : '-');
-        const discLabel = inv.discountType === 'PERCENT' || inv.discountType === 'PERCENTAGE'
-          ? `${disc.toFixed(2)} (${inv.discountPercent || ''}%)`
-          : disc.toFixed(2);
+        const discValue: string | number =
+          inv.discountType === 'PERCENT' || inv.discountType === 'PERCENTAGE'
+            ? `${disc.toFixed(2)} (${inv.discountPercent || ''}%)`
+            : disc;
         const payMethods = inv.paymentMethods || inv.paymentMethod || 'CASH';
         const repName = inv.salesRep || inv.user?.name || '-';
         const invStatus = String(inv.status || 'COMPLETED').toUpperCase();
 
         return [
-          `"${String(inv.invoiceNumber || '').replace(/"/g, '""')}"`,
-          `"${String(dateStr).replace(/"/g, '""')}"`,
-          `"${String(invType).replace(/"/g, '""')}"`,
-          `"${String(custName).replace(/"/g, '""')}"`,
-          `"${String(custPhone).replace(/"/g, '""')}"`,
-          `"${String(custAddr).replace(/"/g, '""')}"`,
-          `"${String(itemsQty).replace(/"/g, '""')}"`,
-          sub.toFixed(2),
-          `"${discLabel}"`,
-          ret.toFixed(2),
-          net.toFixed(2),
-          paid.toFixed(2),
-          `"${String(payMethods).replace(/"/g, '""')}"`,
-          due.toFixed(2),
-          `"${String(repName).replace(/"/g, '""')}"`,
-          `"${String(invStatus).replace(/"/g, '""')}"`,
+          String(inv.invoiceNumber || ''),
+          String(dateStr),
+          String(invType),
+          String(custName),
+          String(custPhone),
+          String(custAddr),
+          String(itemsQty),
+          sub,
+          discValue,
+          ret,
+          net,
+          paid,
+          String(payMethods),
+          due,
+          String(repName),
+          String(invStatus),
         ];
       });
 
       // Bottom Summary / Totals Row summing Sub Total, Discount, Returns, Net Total, Paid Amount, and Balance Due
       const totalsRow = [
-        `"TOTALS (${invoices.length} Invoices)"`,
-        '""',
-        '""',
-        '""',
-        '""',
-        '""',
-        '""',
-        sumSubTotal.toFixed(2),
-        sumDiscount.toFixed(2),
-        sumReturns.toFixed(2),
-        sumNetTotal.toFixed(2),
-        sumPaid.toFixed(2),
-        '""',
-        sumDue.toFixed(2),
-        '""',
-        '""',
+        `TOTALS (${invoices.length} Invoices)`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        sumSubTotal,
+        sumDiscount,
+        sumReturns,
+        sumNetTotal,
+        sumPaid,
+        '',
+        sumDue,
+        '',
+        '',
       ];
-
-      const csvContent = [headers.join(','), ...rows.map((r: any[]) => r.join(',')), totalsRow.join(',')].join('\r\n');
-      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
 
       const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
       const endTag = reportData?.dateFilter?.endDate
         ? formatLocalYMD(reportData.dateFilter.endDate)
         : startTag;
 
-      link.setAttribute('download', `Invoices_Report_${startTag}_to_${endTag}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      exportToXlsx({
+        filename: `Invoices_Report_${startTag}_to_${endTag}.xlsx`,
+        sheetName: 'Invoices Report',
+        headers,
+        rows: dataRows,
+        footerRow: totalsRow,
+        textColumns: [0, 1, 2, 3, 4, 5, 6, 12, 14, 15],
+        currencyColumns: [7, 8, 9, 10, 11, 13],
+        minColWidths: [16, 22, 22, 24, 18, 26, 28, 16, 18, 18, 16, 16, 18, 16, 18, 14],
+      });
       toast.success(`Invoices Excel exported successfully (${invoices.length} invoices)!`);
     } catch (err: any) {
       toast.error(err.message || 'Failed to export Invoices Excel sheet');
@@ -818,7 +865,7 @@ export const ReportsPage: React.FC = () => {
 
   /**
    * Exports raw material inventory, cutting consumption vs remaining balance,
-   * unit valuation, and scrap/waste logs to Excel/CSV with UTF-8 BOM.
+   * unit valuation, and scrap/waste logs as a native `.xlsx` workbook.
    */
   const handleExportMaterialsExcel = () => {
     try {
@@ -863,51 +910,49 @@ export const ReportsPage: React.FC = () => {
         sumValuation += val;
 
         return [
-          `"${String(m.code || '').replace(/"/g, '""')}"`,
-          `"${String(m.name || '').replace(/"/g, '""')}"`,
-          `"${String(m.unit || 'METERS').replace(/"/g, '""')}"`,
-          stock.toFixed(2),
-          cut.toFixed(2),
-          remaining.toFixed(2),
-          waste.toFixed(2),
-          unitCost.toFixed(2),
-          val.toFixed(2),
-          Number(m.alertThreshold || 0).toFixed(2),
-          `"${String(m.status || 'Optimal').replace(/"/g, '""')}"`,
+          String(m.code || ''),
+          String(m.name || ''),
+          String(m.unit || 'METERS'),
+          stock,
+          cut,
+          remaining,
+          waste,
+          unitCost,
+          val,
+          Number(m.alertThreshold || 0),
+          String(m.status || 'Optimal'),
         ];
       });
 
-      // Bottom Totals Row
       const totalsRow = [
-        `"TOTALS (${items.length} Materials)"`,
-        '""',
-        '""',
-        sumStock.toFixed(2),
-        sumCut.toFixed(2),
-        sumRemaining.toFixed(2),
-        sumWaste.toFixed(2),
-        '""',
-        sumValuation.toFixed(2),
-        '""',
-        '""',
+        `TOTALS (${items.length} Materials)`,
+        '',
+        '',
+        sumStock,
+        sumCut,
+        sumRemaining,
+        sumWaste,
+        '',
+        sumValuation,
+        '',
+        '',
       ];
-
-      const csvContent = [headers.join(','), ...rows.map((r: any[]) => r.join(',')), totalsRow.join(',')].join('\r\n');
-      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
 
       const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
       const endTag = reportData?.dateFilter?.endDate
         ? formatLocalYMD(reportData.dateFilter.endDate)
         : startTag;
 
-      link.setAttribute('download', `Raw_Materials_Report_${startTag}_to_${endTag}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      exportToXlsx({
+        filename: `Raw_Materials_Report_${startTag}_to_${endTag}.xlsx`,
+        sheetName: 'Raw Materials',
+        headers,
+        rows,
+        footerRow: totalsRow,
+        textColumns: [0, 1, 2, 10],
+        currencyColumns: [3, 4, 5, 6, 7, 8, 9],
+        minColWidths: [16, 26, 16, 16, 16, 18, 16, 18, 20, 16, 14],
+      });
       toast.success(`Materials Excel exported successfully (${items.length} materials)!`);
     } catch (err: any) {
       toast.error(err.message || 'Failed to export Materials Excel sheet');
@@ -940,10 +985,10 @@ export const ReportsPage: React.FC = () => {
   }, [reportData, activeModule, activeChequeTab, productionStageFilter, productionViewMode, isFinishingStage, isSewnStage, isAllStages]);
 
   /**
-   * Exports Garment Production Report to CSV using the active stage's dynamic columns
-   * and totals summary row (excluding Yield % and Scrap Returned).
+   * Exports Garment Production Report as a native `.xlsx` workbook using the active stage's
+   * dynamic columns and totals summary row (excluding Yield % and Scrap Returned).
    */
-  const handleExportProductionCsv = () => {
+  const handleExportProductionExcel = () => {
     try {
       const items = filteredRows || [];
       if (!items.length) {
@@ -958,102 +1003,129 @@ export const ReportsPage: React.FC = () => {
           sewnStyleFilter === 'ALL'
             ? 'All Styles'
             : sewnStyleOptions.find((o) => o.value === sewnStyleFilter)?.label || 'All Styles';
-        exportDailySewnCsv(items, { startDate: startYmd, endDate: endYmd, styleLabel });
-        toast.success(`Daily Sewn Output CSV exported (${items.length} entries)!`);
+        exportDailySewnExcel(items, { startDate: startYmd, endDate: endYmd, styleLabel });
+        toast.success(`Daily Sewn Output Excel exported (${items.length} entries)!`);
         return;
       }
 
       if (isFinishingStage) {
-        const headers = ['"Date"', '"Time"', '"Garment / Style"', '"SKU"', '"Action"', '"Ironed (Pcs)"', '"Packed (Pcs)"', '"Total Qty (Pcs)"'];
-        const csvRows = items.map((row: any) => [
-          `"${String(row.dateDisplay || (row.date ? String(row.date).slice(0, 10) : '')).replace(/"/g, '""')}"`,
-          `"${String(row.timeDisplay || '').replace(/"/g, '""')}"`,
-          `"${String(row.productName || 'Garment').replace(/"/g, '""')}"`,
-          `"${String(row.sku || '').replace(/"/g, '""')}"`,
-          `"${String(row.actionType || 'IRON').toUpperCase()}"`,
+        const headers = ['Date', 'Time', 'Garment / Style', 'SKU', 'Action', 'Ironed (Pcs)', 'Packed (Pcs)', 'Total Qty (Pcs)'];
+        const rows = items.map((row: any) => [
+          String(row.dateDisplay || (row.date ? formatLocalYMD(row.date) : '')),
+          String(row.timeDisplay || ''),
+          String(row.productName || 'Garment'),
+          String(row.sku || ''),
+          String(row.actionType || 'IRON').toUpperCase(),
           Number(row.ironedQty || 0),
           Number(row.packedQty || 0),
           Number(row.quantity || 0),
-        ].join(','));
+        ]);
 
         const sumIroned = items.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
         const sumPacked = items.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
         const sumTotal = items.reduce((acc: number, r: any) => acc + Number(r.quantity || 0), 0);
-        const totalsRow = ['"TOTAL"', '""', `"${items.length} Records"`, '""', '""', sumIroned, sumPacked, sumTotal].join(',');
+        const totalsRow = ['TOTAL', '', `${items.length} Records`, '', '', sumIroned, sumPacked, sumTotal];
 
-        const csvContent = '\uFEFF' + [headers.join(','), ...csvRows, totalsRow].join('\n');
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        const dynamicCsvFilename = buildProductionExportFilename(
+        const dynamicExcelFilename = buildProductionExportFilename(
           productionStageFilter,
           productionViewMode,
           reportData?.dateFilter?.startDate,
           reportData?.dateFilter?.endDate,
-          'csv'
+          'xlsx'
         );
-        link.href = url;
-        link.setAttribute('download', dynamicCsvFilename);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-        toast.success('Production Report (Finishing / Packing) exported to CSV!');
+
+        exportToXlsx({
+          filename: dynamicExcelFilename,
+          sheetName: 'Finishing & Packing',
+          headers,
+          rows,
+          footerRow: totalsRow,
+          textColumns: [0, 1, 2, 3, 4],
+          integerColumns: [5, 6, 7],
+          minColWidths: [14, 12, 26, 16, 12, 14, 14, 16],
+        });
+        toast.success('Production Report (Finishing / Packing) exported to Excel!');
         return;
       }
+
       const cols = productionStageConfig.columns;
-      const headers = cols.map((c) => `"${c.header}"`);
-      const csvRows = items.map((row: any) =>
+      const headers = cols.map((c) => c.header);
+      const textColumns: number[] = [];
+      const currencyColumns: number[] = [];
+      const integerColumns: number[] = [];
+
+      cols.forEach((col, idx) => {
+        if (col.isNumeric && col.getNumericValue) {
+          const unitStr = String(col.unit || '').toLowerCase();
+          if (unitStr.includes('yard') || unitStr.includes('meter')) {
+            currencyColumns.push(idx);
+          } else {
+            integerColumns.push(idx);
+          }
+        } else {
+          textColumns.push(idx);
+        }
+      });
+
+      const rows = items.map((row: any) =>
         cols.map((col) => {
-          const val = String(col.getValue(row) ?? '').replace(/"/g, '""');
-          return `"${val}"`;
-        }).join(',')
+          if (col.isNumeric && col.getNumericValue) {
+            return Number(col.getNumericValue(row) || 0);
+          }
+          return String(col.getValue(row) ?? '');
+        })
       );
+
       const batchOnlyItems = items.filter((r: any) => r?.rowType !== 'FINISHING');
       const finishingOnlyItems = items.filter((r: any) => r?.rowType === 'FINISHING');
-      const finIronCsvSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
-      const finPackCsvSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
+      const finIronSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.ironedQty || 0), 0);
+      const finPackSum = finishingOnlyItems.reduce((acc: number, r: any) => acc + Number(r.packedQty || 0), 0);
+
       const totalsRow = cols.map((col, idx) => {
-        if (idx === 0) return '"TOTAL"';
+        if (idx === 0) return 'TOTAL';
         if (col.isNumeric && col.getNumericValue) {
           if (isAllStages && col.key === 'finishedQty') {
-            return `"Ironed: ${finIronCsvSum} | Packed: ${finPackCsvSum}"`;
+            return `Ironed: ${finIronSum} | Packed: ${finPackSum}`;
           }
-          const sum = batchOnlyItems.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
-          return `"${formatQty(sum)} ${col.unit || ''}".trim()`;
+          return batchOnlyItems.reduce((acc: number, r: any) => acc + col.getNumericValue!(r), 0);
         }
         if (col.key === 'status') {
           return finishingOnlyItems.length > 0
-            ? `"${batchOnlyItems.length} Batches • ${finishingOnlyItems.length} Fin."`
-            : `"${batchOnlyItems.length} Batches"`;
+            ? `${batchOnlyItems.length} Batches • ${finishingOnlyItems.length} Fin.`
+            : `${batchOnlyItems.length} Batches`;
         }
-        return '""';
-      }).join(',');
+        return '';
+      });
 
-      const csvContent = '\uFEFF' + [headers.join(','), ...csvRows, totalsRow].join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      const dynamicCsvFilename = buildProductionExportFilename(
+      const dynamicExcelFilename = buildProductionExportFilename(
         productionStageFilter,
         productionViewMode,
         reportData?.dateFilter?.startDate,
         reportData?.dateFilter?.endDate,
-        'csv'
+        'xlsx'
       );
-      link.href = url;
-      link.setAttribute('download', dynamicCsvFilename);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      toast.success(`Production Report (${productionStageConfig.stageLabel}) exported to CSV!`);
+
+      exportToXlsx({
+        filename: dynamicExcelFilename,
+        sheetName: productionStageConfig.stageLabel || 'Production',
+        headers,
+        rows,
+        footerRow: totalsRow,
+        textColumns,
+        currencyColumns,
+        integerColumns,
+      });
+      toast.success(`Production Report (${productionStageConfig.stageLabel}) exported to Excel!`);
     } catch (err: any) {
-      toast.error(err.message || 'Failed to export Production CSV');
+      toast.error(err.message || 'Failed to export Production Excel');
     }
   };
 
-  const handleExportChequesCsv = () => {
+  /**
+   * Exports the active Cheque Portfolio tab as a native `.xlsx` workbook
+   * with string-locked cheque/invoice/phone columns and formatted LKR amounts.
+   */
+  const handleExportChequesExcel = () => {
     if (!reportData) return;
     const items = activeModule === 'cheques'
       ? (activeChequeTab === 'PENDING'
@@ -1065,64 +1137,244 @@ export const ReportsPage: React.FC = () => {
           : (reportData.tableItems || []))
       : (reportData.tableItems || []);
 
+    if (!items.length) {
+      toast.error('No cheque records found to export');
+      return;
+    }
+
     const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Invoice', 'Customer', 'Phone', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
+    let sumAmount = 0;
+
     const rows = items.map((r: any) => {
       const rawStatus = String(r.statusLabel || r.status || '').toUpperCase();
       const isRealized = rawStatus === 'REALIZED' || rawStatus === 'CLEARED' || rawStatus === 'COMPLETE';
       const statusDisplay = isRealized ? 'COMPLETE' : (r.statusLabel || r.status || '');
       const rawAlert = String(r.maturityAlert ?? r.alert ?? '').trim();
       const alertDisplay = isRealized || rawAlert === 'N/A' ? '' : rawAlert;
+      const amt = Number(r.amount || 0);
+      sumAmount += amt;
+
       return [
-        `"${r.chequeNumber || ''}"`,
-        `"${r.bankName || ''}"`,
-        `"${r.chequeDate || ''}"`,
-        `"${r.invoiceNumber || ''}"`,
-        `"${r.customerName || ''}"`,
-        `"${r.customerPhone || ''}"`,
-        r.amount || 0,
-        `"${statusDisplay}"`,
-        `"${alertDisplay}"`,
+        String(r.chequeNumber || ''),
+        String(r.bankName || ''),
+        String(r.chequeDate || ''),
+        String(r.invoiceNumber || ''),
+        String(r.customerName || ''),
+        String(r.customerPhone || ''),
+        amt,
+        String(statusDisplay),
+        String(alertDisplay),
       ];
     });
 
-    const csvContent = [headers.join(','), ...rows.map((row: any[]) => row.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `cheque-ledger-${activeChequeTab.toLowerCase()}-${formatLocalYMD(new Date())}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Cheque ledger exported to CSV successfully!');
+    const footerRow = [
+      `TOTAL (${items.length} Cheques)`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      sumAmount,
+      '',
+      '',
+    ];
+
+    exportToXlsx({
+      filename: `cheque-ledger-${activeChequeTab.toLowerCase()}-${formatLocalYMD(new Date())}.xlsx`,
+      sheetName: `Cheques - ${activeChequeTab}`,
+      headers,
+      rows,
+      footerRow,
+      textColumns: [0, 1, 2, 3, 4, 5, 7, 8],
+      currencyColumns: [6],
+      minColWidths: [18, 22, 16, 16, 24, 16, 18, 14, 20],
+    });
+    toast.success('Cheque ledger exported to Excel successfully!');
   };
 
-  const handleExportExpensesCsv = () => {
+  /**
+   * Generates the official Corporate A4 Customer Directory & Due Balances PDF
+   * using the complete filtered customer list (never truncated by pagination).
+   */
+  const handleDownloadCustomersDirectoryPdf = async () => {
+    try {
+      setDownloadingCustomersPdf(true);
+      const rowsToExport = filteredRows || [];
+      if (!rowsToExport.length) {
+        toast.error('No customer records found to export for the selected filters');
+        return;
+      }
+
+      const filterParts: string[] = [];
+      if (customerDueStatus === 'WITH_DUE') filterParts.push('With Due');
+      else if (customerDueStatus === 'SETTLED') filterParts.push('Settled');
+      else filterParts.push('All');
+
+      if (searchQuery.trim()) filterParts.push(`Search: "${searchQuery.trim()}"`);
+
+      await generateCustomersDirectoryPdf(rowsToExport, {
+        filterLabel: filterParts.join(' / '),
+        generatedBy: user?.name ? `${user.name} (${user.role || 'Staff'})` : 'System Administrator',
+      });
+      toast.success(`Customers PDF exported (${rowsToExport.length} accounts)!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate Customers PDF');
+    } finally {
+      setDownloadingCustomersPdf(false);
+    }
+  };
+
+  /**
+   * Exports the complete filtered Customers & Due Balances ledger as a native .xlsx workbook
+   * with explicit content-aware column widths, string-typed phone/NIC cells (preventing 7.71E+08
+   * scientific notation), currency number formatting, and a bottom TOTAL summary row.
+   */
+  const handleExportCustomersExcel = () => {
+    try {
+      const items = filteredRows || [];
+      if (!items.length) {
+        toast.error('No customer records found to export');
+        return;
+      }
+
+      const headers = [
+        '#',
+        'Customer Name',
+        'Mobile Number',
+        'Address',
+        'City',
+        'NIC',
+        'Assigned Rep',
+        'Credit Limit (Rs.)',
+        'Total Bills',
+        'Unpaid Bills',
+        'Total Billed (Rs.)',
+        'Due Balance (Rs.)',
+        'Status',
+      ];
+
+      let sumCreditLimit = 0;
+      let sumTotalBills = 0;
+      let sumUnpaidBills = 0;
+      let sumTotalBilled = 0;
+      let sumDueBalance = 0;
+
+      const dataRows = items.map((c: any, idx: number) => {
+        const creditLimit = Number(c.creditLimit || 0);
+        const totalBills = Number(c.totalInvoices || 0);
+        const unpaidBills = Number(c.unpaidInvoicesCount || 0);
+        const totalBilled = Number(c.totalBilled || 0);
+        const dueBalance = Number(c.outstandingBalance || 0);
+        const status = dueBalance > 0 ? 'DUE' : 'SETTLED';
+
+        sumCreditLimit += creditLimit;
+        sumTotalBills += totalBills;
+        sumUnpaidBills += unpaidBills;
+        sumTotalBilled += totalBilled;
+        sumDueBalance += dueBalance;
+
+        return [
+          idx + 1,
+          String(c.name || ''),
+          String(c.phone || '-'),
+          String(c.address || '-'),
+          String(c.city || '-'),
+          String(c.nic || '-'),
+          String(c.repName || '-'),
+          creditLimit,
+          totalBills,
+          unpaidBills,
+          totalBilled,
+          dueBalance,
+          status,
+        ];
+      });
+
+      const totalsRow = [
+        '',
+        `TOTAL (${items.length} Customers)`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        sumCreditLimit,
+        sumTotalBills,
+        sumUnpaidBills,
+        sumTotalBilled,
+        sumDueBalance,
+        '',
+      ];
+
+      exportToXlsx({
+        filename: `reliance-customers-due-report-${formatLocalYMD(new Date())}.xlsx`,
+        sheetName: 'Customers & Due',
+        headers,
+        rows: dataRows,
+        footerRow: totalsRow,
+        textColumns: [1, 2, 3, 4, 5, 6, 12],
+        currencyColumns: [7, 10, 11],
+        integerColumns: [0, 8, 9],
+        minColWidths: [6, 26, 18, 26, 16, 16, 18, 18, 12, 13, 18, 18, 12],
+      });
+      toast.success(`Customers Excel exported successfully (${items.length} accounts)!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to export Customers Excel sheet');
+    }
+  };
+
+  /**
+   * Exports the active Expenses Ledger as a native `.xlsx` workbook
+   * with string-locked codes/dates, currency formatting, and a bottom TOTAL row.
+   */
+  const handleExportExpensesExcel = () => {
     if (!reportData || !reportData.tableItems) return;
     const items = reportData.tableItems || [];
+    if (!items.length) {
+      toast.error('No expense records found to export');
+      return;
+    }
+
     const headers = ['Expense Code', 'Date', 'Primary Category', 'Sub-Category', 'Description', 'Recorded By', 'Role', 'Amount (Rs.)'];
-    const rows = items.map((r: any) => [
-      `"${r.code || ''}"`,
-      `"${r.date ? r.date.split('T')[0] : ''}"`,
-      `"${r.categoryName || ''}"`,
-      `"${r.subCategoryName && r.subCategoryName !== '-' ? r.subCategoryName : '-'}"`,
-      `"${(r.description || '-').replace(/"/g, '""')}"`,
-      `"${r.createdByName || ''}"`,
-      `"${r.createdByRole || ''}"`,
-      r.amount || 0,
-    ]);
-    const csvContent = [headers.join(','), ...rows.map((row: any[]) => row.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `expenses-ledger-${formatLocalYMD(new Date())}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Expenses ledger exported to CSV successfully!');
+    let sumAmount = 0;
+
+    const rows = items.map((r: any) => {
+      const amt = Number(r.amount || 0);
+      sumAmount += amt;
+      return [
+        String(r.code || ''),
+        r.date ? formatLocalYMD(r.date) : '',
+        String(r.categoryName || ''),
+        String(r.subCategoryName && r.subCategoryName !== '-' ? r.subCategoryName : '-'),
+        String(r.description || '-'),
+        String(r.createdByName || ''),
+        String(r.createdByRole || ''),
+        amt,
+      ];
+    });
+
+    const footerRow = [
+      `TOTAL (${items.length} Expenses)`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      sumAmount,
+    ];
+
+    exportToXlsx({
+      filename: `expenses-ledger-${formatLocalYMD(new Date())}.xlsx`,
+      sheetName: 'Expenses Ledger',
+      headers,
+      rows,
+      footerRow,
+      textColumns: [0, 1, 2, 3, 4, 5, 6],
+      currencyColumns: [7],
+      minColWidths: [16, 14, 22, 22, 32, 20, 14, 18],
+    });
+    toast.success('Expenses ledger exported to Excel successfully!');
   };
 
   const sewnStyleOptions = useMemo<SearchableSelectOption[]>(() => {
@@ -1643,53 +1895,96 @@ export const ReportsPage: React.FC = () => {
 
           {/* Right: Section Actions & Exports (Matching exact height h-10; compact icon buttons on mobile) */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap md:justify-end shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-zinc-800/60 overflow-x-auto scrollbar-hide py-0.5">
-            {/* Active Module PDF (Unified Single Production PDF Button for Garment Production) */}
-            <TooltipSimple
-              content={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
-              side="top"
-            >
-              <Button
-                onClick={activeModule === 'production' ? handleDownloadMaterialPdf : handleDownloadActivePdf}
-                disabled={(activeModule === 'production' ? downloadingMaterialPdf : downloadingActivePdf) || loading || !reportData}
-                variant="outline"
-                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 shadow-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
-                title={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
-                aria-label={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
-              >
-                {(activeModule === 'production' ? downloadingMaterialPdf : downloadingActivePdf) ? (
-                  <>
-                    <Loader2 className="size-3.5 sm:size-4 animate-spin text-blue-600 shrink-0" />
-                    <span className="hidden sm:inline">Exporting...</span>
-                    <span className="sm:hidden">Exporting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Printer className="size-3.5 sm:size-4 text-blue-600 shrink-0" />
-                    <span className="hidden sm:inline">
-                      {activeModule === 'production'
-                        ? 'Download Production PDF'
-                        : `Download ${activeTabItem.label.split('&')[0].trim()} PDF`}
-                    </span>
-                    <span className="sm:hidden">{activeModule === 'sales' ? 'Sales' : activeModule === 'expenses' ? 'Expenses' : activeModule === 'returns' ? 'Returns' : activeModule === 'inventory' ? 'Stock' : activeModule === 'products' ? 'Products' : activeModule === 'materials' ? 'Materials' : activeModule === 'production' ? 'Production PDF' : activeModule === 'suppliers' ? 'Suppliers' : activeModule === 'audit' ? 'Audit' : activeModule === 'cheques' ? 'Cheques' : 'PDF'}</span>
-                  </>
-                )}
-              </Button>
-            </TooltipSimple>
+            {/* Active Module PDF (Unified Single Production PDF Button for Garment Production, Customers PDF for Customers) */}
+            {activeModule === 'customers' ? (
+              <>
+                <TooltipSimple content="Download Customers & Due Balances Corporate A4 PDF" side="top">
+                  <Button
+                    onClick={handleDownloadCustomersDirectoryPdf}
+                    disabled={downloadingCustomersPdf || loading || !reportData || filteredRows.length === 0}
+                    variant="outline"
+                    className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 shadow-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                    title="Download Customers PDF"
+                    aria-label="Download Customers PDF"
+                  >
+                    {downloadingCustomersPdf ? (
+                      <>
+                        <Loader2 className="size-3.5 sm:size-4 animate-spin text-blue-600 shrink-0" />
+                        <span>Exporting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="size-3.5 sm:size-4 text-blue-600 shrink-0" />
+                        <span className="hidden sm:inline">Download Customers PDF</span>
+                        <span className="sm:hidden">Cust PDF</span>
+                      </>
+                    )}
+                  </Button>
+                </TooltipSimple>
 
-            {/* Expenses: Export Expenses CSV */}
-            {activeModule === 'expenses' && (
-              <TooltipSimple content="Export Expenses Ledger to CSV" side="top">
+                <TooltipSimple content="Export Customers & Due Balances to Excel" side="top">
+                  <Button
+                    onClick={handleExportCustomersExcel}
+                    disabled={loading || !reportData || filteredRows.length === 0}
+                    variant="outline"
+                    className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                    title="Export Customers Excel"
+                    aria-label="Export Customers Excel"
+                  >
+                    <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="hidden sm:inline">Export Customers Excel</span>
+                    <span className="sm:hidden">Excel</span>
+                  </Button>
+                </TooltipSimple>
+              </>
+            ) : (
+              <TooltipSimple
+                content={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
+                side="top"
+              >
                 <Button
-                  onClick={handleExportExpensesCsv}
+                  onClick={activeModule === 'production' ? handleDownloadMaterialPdf : handleDownloadActivePdf}
+                  disabled={(activeModule === 'production' ? downloadingMaterialPdf : downloadingActivePdf) || loading || !reportData}
+                  variant="outline"
+                  className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 shadow-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                  title={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
+                  aria-label={activeModule === 'production' ? 'Download Production PDF' : `Download ${activeTabItem.label} PDF`}
+                >
+                  {(activeModule === 'production' ? downloadingMaterialPdf : downloadingActivePdf) ? (
+                    <>
+                      <Loader2 className="size-3.5 sm:size-4 animate-spin text-blue-600 shrink-0" />
+                      <span className="hidden sm:inline">Exporting...</span>
+                      <span className="sm:hidden">Exporting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Printer className="size-3.5 sm:size-4 text-blue-600 shrink-0" />
+                      <span className="hidden sm:inline">
+                        {activeModule === 'production'
+                          ? 'Download Production PDF'
+                          : `Download ${activeTabItem.label.split('&')[0].trim()} PDF`}
+                      </span>
+                      <span className="sm:hidden">{activeModule === 'sales' ? 'Sales' : activeModule === 'expenses' ? 'Expenses' : activeModule === 'returns' ? 'Returns' : activeModule === 'inventory' ? 'Stock' : activeModule === 'products' ? 'Products' : activeModule === 'materials' ? 'Materials' : activeModule === 'production' ? 'Production PDF' : activeModule === 'suppliers' ? 'Suppliers' : activeModule === 'audit' ? 'Audit' : activeModule === 'cheques' ? 'Cheques' : 'PDF'}</span>
+                    </>
+                  )}
+                </Button>
+              </TooltipSimple>
+            )}
+
+            {/* Expenses: Export Expenses Excel */}
+            {activeModule === 'expenses' && (
+              <TooltipSimple content="Export Expenses Ledger to Excel" side="top">
+                <Button
+                  onClick={handleExportExpensesExcel}
                   disabled={loading || !reportData || (reportData?.tableItems?.length || 0) === 0}
                   variant="outline"
                   className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
-                  title="Export Expenses CSV"
-                  aria-label="Export Expenses CSV"
+                  title="Export Expenses Excel"
+                  aria-label="Export Expenses Excel"
                 >
                   <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="hidden sm:inline">Export Expenses CSV</span>
-                  <span className="sm:hidden">CSV</span>
+                  <span className="hidden sm:inline">Export Expenses Excel</span>
+                  <span className="sm:hidden">Excel</span>
                 </Button>
               </TooltipSimple>
             )}
@@ -1758,7 +2053,7 @@ export const ReportsPage: React.FC = () => {
               </TooltipSimple>
             )}
 
-            {/* Raw Materials & Production: Material PDF (Materials only) and CSV/Excel Buttons */}
+            {/* Raw Materials & Production: Material PDF (Materials only) and Excel Buttons */}
             {(activeModule === 'materials' || activeModule === 'production') && (
               <>
                 {activeModule === 'materials' && (
@@ -1788,37 +2083,37 @@ export const ReportsPage: React.FC = () => {
                   </TooltipSimple>
                 )}
 
-                <TooltipSimple content={activeModule === 'production' ? 'Export Garment Production Report to CSV' : 'Export Raw Material & Cutting ledger to Excel'} side="top">
+                <TooltipSimple content={activeModule === 'production' ? 'Export Garment Production Report to Excel' : 'Export Raw Material & Cutting ledger to Excel'} side="top">
                   <Button
-                    onClick={activeModule === 'production' ? handleExportProductionCsv : handleExportMaterialsExcel}
+                    onClick={activeModule === 'production' ? handleExportProductionExcel : handleExportMaterialsExcel}
                     disabled={loading || !reportData || (filteredRows?.length || 0) === 0}
                     variant="outline"
                     className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
-                    title={activeModule === 'production' ? 'Export Production CSV' : 'Export Material Excel'}
-                    aria-label={activeModule === 'production' ? 'Export Production CSV' : 'Export Material Excel'}
+                    title={activeModule === 'production' ? 'Export Production Excel' : 'Export Material Excel'}
+                    aria-label={activeModule === 'production' ? 'Export Production Excel' : 'Export Material Excel'}
                   >
                     <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="hidden sm:inline">{activeModule === 'production' ? 'Export Production CSV' : 'Export Material Excel'}</span>
-                    <span className="sm:hidden">{activeModule === 'production' ? 'Prod CSV' : 'Mat Excel'}</span>
+                    <span className="hidden sm:inline">{activeModule === 'production' ? 'Export Production Excel' : 'Export Material Excel'}</span>
+                    <span className="sm:hidden">{activeModule === 'production' ? 'Prod Excel' : 'Mat Excel'}</span>
                   </Button>
                 </TooltipSimple>
               </>
             )}
 
-            {/* Cheques: CSV Export Button */}
+            {/* Cheques: Excel Export Button */}
             {activeModule === 'cheques' && (
-              <TooltipSimple content="Export Cheque Ledger to CSV" side="top">
+              <TooltipSimple content="Export Cheque Ledger to Excel" side="top">
                 <Button
-                  onClick={handleExportChequesCsv}
+                  onClick={handleExportChequesExcel}
                   disabled={loading || !reportData}
                   variant="outline"
-                  className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-amber-300 dark:border-amber-800/80 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
-                  title="Export Cheque Ledger to CSV"
-                  aria-label="Export Cheque Ledger to CSV"
+                  className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                  title="Export Cheque Ledger to Excel"
+                  aria-label="Export Cheque Ledger to Excel"
                 >
-                  <FileSpreadsheet className="size-3.5 sm:size-4 text-amber-600 shrink-0" />
-                  <span className="hidden sm:inline">Export Cheques CSV</span>
-                  <span className="sm:hidden">CSV</span>
+                  <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="hidden sm:inline">Export Cheques Excel</span>
+                  <span className="sm:hidden">Excel</span>
                 </Button>
               </TooltipSimple>
             )}
@@ -1826,10 +2121,101 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* ── Period Filter Bar ── */}
+      {/* ── Period Filter Bar / Customers Filter Strip ── */}
       <div className={`w-full min-w-0 overflow-visible p-3 sm:p-4 rounded-2xl border transition-all ${
         dark ? 'bg-zinc-900/60 border-zinc-800/80' : 'bg-white border-slate-200 shadow-xs'
       }`}>
+        {activeModule === 'customers' ? (
+          <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
+            {/* Search Input */}
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Input
+                placeholder="Search by customer name, mobile number, address, or city..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="pl-9 h-9 text-xs rounded-xl bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
+              />
+            </div>
+
+            {/* Due Status Segmented Pills */}
+            <div className={`inline-flex items-center p-0.5 rounded-xl border shrink-0 ${
+              dark ? 'bg-zinc-950/80 border-zinc-800/80' : 'bg-slate-100 border-slate-200/80'
+            }`}>
+              {(
+                [
+                  { key: 'ALL', label: 'All Customers' },
+                  { key: 'WITH_DUE', label: 'With Due' },
+                  { key: 'SETTLED', label: 'Settled' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => {
+                    setCustomerDueStatus(pill.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`h-8 px-2.5 sm:px-3 text-xs font-semibold rounded-lg transition-all shrink-0 cursor-pointer ${
+                    customerDueStatus === pill.key
+                      ? pill.key === 'WITH_DUE'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : pill.key === 'SETTLED'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Account Type Select */}
+            <div className="w-full sm:w-36 min-w-0 shrink-0">
+              <SearchableSelect
+                value={customerTypeFilter}
+                onValueChange={(val) => {
+                  setCustomerTypeFilter((val as 'ALL' | 'WHOLESALE' | 'RETAIL') || 'ALL');
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Types' },
+                  { value: 'WHOLESALE', label: 'Wholesale' },
+                  { value: 'RETAIL', label: 'Retail' },
+                ]}
+                placeholder="All Types"
+                searchPlaceholder="Filter type..."
+                dark={dark}
+                className="h-9 text-xs rounded-xl w-full font-semibold"
+              />
+            </div>
+
+            {/* Sort Select */}
+            <div className="w-full sm:w-44 min-w-0 shrink-0">
+              <SearchableSelect
+                value={customerSortBy}
+                onValueChange={(val) => {
+                  setCustomerSortBy((val as 'due_desc' | 'due_asc' | 'name_asc' | 'billed_desc') || 'due_desc');
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'due_desc', label: 'Highest Due First' },
+                  { value: 'due_asc', label: 'Lowest Due First' },
+                  { value: 'name_asc', label: 'Name (A–Z)' },
+                  { value: 'billed_desc', label: 'Total Billed' },
+                ]}
+                placeholder="Sort By..."
+                searchPlaceholder="Sort order..."
+                dark={dark}
+                className="h-9 text-xs rounded-xl w-full font-semibold"
+              />
+            </div>
+          </div>
+        ) : (
         <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2.5 w-full min-w-0">
           {/* Left: Presets Segmented Control & Date Selector */}
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto lg:flex-1 min-w-0">
@@ -2099,6 +2485,7 @@ export const ReportsPage: React.FC = () => {
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* Main Content Area */}
@@ -2583,6 +2970,53 @@ export const ReportsPage: React.FC = () => {
                 </div>
               </>
             )}
+
+            {activeModule === 'customers' && (() => {
+              const totalCustomersCount = searchQuery.trim() ? filteredRows.length : (summary.totalCustomers ?? filteredRows.length);
+              const wholesaleCount = searchQuery.trim()
+                ? filteredRows.filter((r: any) => String(r.type).toUpperCase() === 'WHOLESALE').length
+                : (summary.wholesaleCount ?? 0);
+              const retailCount = searchQuery.trim()
+                ? totalCustomersCount - wholesaleCount
+                : (summary.retailCount ?? 0);
+              const withDueCount = searchQuery.trim()
+                ? filteredRows.filter((r: any) => Number(r.outstandingBalance || 0) > 0).length
+                : (summary.customersWithDueCount ?? 0);
+              const settledCount = searchQuery.trim()
+                ? totalCustomersCount - withDueCount
+                : (summary.settledCustomersCount ?? 0);
+              const totalDueAmt = searchQuery.trim()
+                ? filteredRows.reduce((s: number, r: any) => s + Number(r.outstandingBalance || 0), 0)
+                : (summary.totalOutstandingDue ?? 0);
+              const totalBilledAmt = searchQuery.trim()
+                ? filteredRows.reduce((s: number, r: any) => s + Number(r.totalBilled || 0), 0)
+                : (summary.totalBilledVolume ?? 0);
+
+              return (
+                <>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Customers</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-slate-900 dark:text-zinc-100">{totalCustomersCount}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">{wholesaleCount} Wholesale • {retailCount} Retail</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Customers With Due</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400">{withDueCount}</p>
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1">{settledCount} Fully Settled</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Due Balance</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400">{formatRs(totalDueAmt)}</p>
+                    <p className="text-[11px] text-rose-500 mt-1">Reconciled Receivables</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Billed Volume</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-slate-900 dark:text-zinc-100">{formatRs(totalBilledAmt)}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Active Accounts Ledger</p>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* Analytical Charts Block */}
@@ -2661,7 +3095,7 @@ export const ReportsPage: React.FC = () => {
 
           {/* Interactive Data Preview Table with Stable Explicit Width Allocations & No Text Collapse */}
           <div className={`rounded-2xl border overflow-hidden ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-            {/* Cheque Portfolio Categorized Tabs & Quick CSV Export Bar */}
+            {/* Cheque Portfolio Categorized Tabs & Quick Excel Export Bar */}
             {activeModule === 'cheques' && (
               <div className="p-3 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide max-w-full pb-0.5 sm:pb-0">
@@ -2788,13 +3222,100 @@ export const ReportsPage: React.FC = () => {
             </div>
 
             {/* Mobile / Tablet Responsive Audit Cards View (< 1024px) */}
-            <div className="block lg:hidden p-3 sm:p-4 space-y-3 min-h-[360px]">
+            <div className="block lg:hidden p-3 sm:p-4 space-y-2.5 min-h-[360px] w-full overflow-x-hidden">
               {paginatedRows.length === 0 ? (
                 <div className="py-16 text-center text-slate-400 text-xs">
                   No matching report records found.
                 </div>
               ) : (
                 paginatedRows.map((row, idx) => {
+                  if (activeModule === 'customers') {
+                    const dueBal = Number(row.outstandingBalance || 0);
+                    const totalBilled = Number(row.totalBilled || 0);
+                    const unpaidCount = Number(row.unpaidInvoicesCount || 0);
+                    const totalInv = Number(row.totalInvoices || 0);
+                    const isWholesale = String(row.type || '').toUpperCase() === 'WHOLESALE';
+                    const phoneStr = row.phone && row.phone !== '-' ? String(row.phone) : '';
+
+                    return (
+                      <div
+                        key={row.id || idx}
+                        className="p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-xs space-y-2.5 text-xs select-none"
+                      >
+                        {/* Top Row: Customer Name & Account Type Badge */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-bold text-sm text-slate-900 dark:text-zinc-100 break-words leading-snug block">
+                              {startIndex + idx + 1}. {row.name}
+                            </span>
+                            {row.repName && row.repName !== '-' && (
+                              <span className="text-[10px] text-slate-400 dark:text-zinc-500 block mt-0.5">
+                                Rep: {row.repName}
+                              </span>
+                            )}
+                          </div>
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] px-2 py-0.5 font-bold uppercase shrink-0 ${
+                              isWholesale
+                                ? 'border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/30'
+                                : 'border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 bg-slate-50 dark:bg-zinc-800/60'
+                            }`}
+                          >
+                            {isWholesale ? 'WHOLESALE' : 'RETAIL'}
+                          </Badge>
+                        </div>
+
+                        {/* Contact & Location Rows */}
+                        <div className="space-y-1 text-[11px] text-slate-600 dark:text-zinc-400">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Phone className="size-3.5 text-blue-500 shrink-0" />
+                            {phoneStr ? (
+                              <a
+                                href={`tel:${phoneStr.replace(/\s+/g, '')}`}
+                                className="font-mono font-semibold text-blue-600 dark:text-blue-400 hover:underline truncate"
+                              >
+                                {phoneStr}
+                              </a>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </div>
+                          <div className="flex items-start gap-1.5 min-w-0">
+                            <MapPin className="size-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <span className="break-words leading-snug text-slate-600 dark:text-zinc-300">
+                              {row.fullAddress || '-'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Bottom 3-Column Metrics Grid */}
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800/80 text-[11px]">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] text-slate-400 dark:text-zinc-500">Bills</span>
+                            <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                              {unpaidCount} Due / {totalInv}
+                            </span>
+                          </div>
+                          <div className="flex flex-col">
+                            <span className="text-[10px] text-slate-400 dark:text-zinc-500">Total Billed</span>
+                            <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                              {formatRs(totalBilled)}
+                            </span>
+                          </div>
+                          <div className="flex flex-col text-right">
+                            <span className="text-[10px] text-slate-400 dark:text-zinc-500">Due Balance</span>
+                            <span className={`font-mono font-bold ${
+                              dueBal > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                            }`}>
+                              {dueBal > 0 ? formatRs(dueBal) : 'Settled'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
                   if (activeModule === 'cheques') {
                     const st = row.statusLabel || row.status || 'PENDING';
                     return (
@@ -3283,6 +3804,18 @@ export const ReportsPage: React.FC = () => {
                         <th className="py-2.5 px-3 font-semibold text-center w-28 min-w-[100px]">Maturity Alert</th>
                       </>
                     )}
+
+                    {activeModule === 'customers' && (
+                      <>
+                        <th className="py-2.5 px-3 font-semibold text-center w-12">#</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[170px]">Customer Name &amp; Type</th>
+                        <th className="py-2.5 px-3 font-semibold w-32">Mobile Number</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[180px]">Address / City</th>
+                        <th className="py-2.5 px-3 font-semibold text-center w-28">Pending Bills</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-32">Total Billed</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-36">Due Balance</th>
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
@@ -3744,11 +4277,113 @@ export const ReportsPage: React.FC = () => {
                               </td>
                             </>
                           )}
+
+                          {activeModule === 'customers' && (() => {
+                            const dueBal = Number(row.outstandingBalance || 0);
+                            const totalBilled = Number(row.totalBilled || 0);
+                            const unpaidCount = Number(row.unpaidInvoicesCount || 0);
+                            const totalInv = Number(row.totalInvoices || 0);
+                            const isWholesale = String(row.type || '').toUpperCase() === 'WHOLESALE';
+                            const phoneStr = row.phone && row.phone !== '-' ? String(row.phone) : '';
+
+                            return (
+                              <>
+                                <td className="py-2.5 px-3 text-center font-mono text-slate-500 dark:text-zinc-400">
+                                  {startIndex + idx + 1}
+                                </td>
+                                <td className="py-2.5 px-3 break-words whitespace-normal">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                                      {row.name}
+                                    </span>
+                                    <Badge
+                                      variant="outline"
+                                      className={`text-[9px] px-1.5 py-0 font-bold uppercase ${
+                                        isWholesale
+                                          ? 'border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/30'
+                                          : 'border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 bg-slate-50 dark:bg-zinc-800/60'
+                                      }`}
+                                    >
+                                      {isWholesale ? 'WHOLESALE' : 'RETAIL'}
+                                    </Badge>
+                                  </div>
+                                  {row.repName && row.repName !== '-' && (
+                                    <div className="text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5">
+                                      Rep: {row.repName}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                                  {phoneStr ? (
+                                    <a
+                                      href={`tel:${phoneStr.replace(/\s+/g, '')}`}
+                                      className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                                    >
+                                      {phoneStr}
+                                    </a>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-300 break-words whitespace-normal">
+                                  {row.fullAddress || '-'}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono whitespace-nowrap">
+                                  {unpaidCount > 0 ? (
+                                    <span className="font-bold text-amber-600 dark:text-amber-400">
+                                      {unpaidCount} Due
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                  <span className="text-slate-400 dark:text-zinc-500 text-[10px] ml-1">
+                                    / {totalInv}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800 dark:text-zinc-200 whitespace-nowrap">
+                                  {formatRs(totalBilled)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap">
+                                  {dueBal > 0 ? (
+                                    <span className="text-rose-600 dark:text-rose-400">{formatRs(dueBal)}</span>
+                                  ) : (
+                                    <span className="text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold">
+                                      Settled
+                                    </span>
+                                  )}
+                                </td>
+                              </>
+                            );
+                          })()}
                         </tr>
                       );
                     })
                   )}
                 </tbody>
+                {activeModule === 'customers' && filteredRows.length > 0 && (() => {
+                  const totalFilteredBilled = filteredRows.reduce((s: number, r: any) => s + Number(r.totalBilled || 0), 0);
+                  const totalFilteredDue = filteredRows.reduce((s: number, r: any) => s + Number(r.outstandingBalance || 0), 0);
+                  const totalDueAccounts = filteredRows.filter((r: any) => Number(r.outstandingBalance || 0) > 0).length;
+
+                  return (
+                    <tfoot>
+                      <tr className={`border-t-2 font-bold text-xs ${dark ? 'border-zinc-700 bg-zinc-900/90 text-zinc-100' : 'border-slate-300 bg-slate-50 text-slate-900'}`}>
+                        <td className="py-2.5 px-3 text-center uppercase tracking-wider" colSpan={4}>
+                          TOTAL ({filteredRows.length} Customers • {totalDueAccounts} With Due)
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                          {totalDueAccounts} Due
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                          {formatRs(totalFilteredBilled)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                          {formatRs(totalFilteredDue)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
                 {activeModule === 'production' && filteredRows.length > 0 && (() => {
                   const batchOnlyRows = filteredRows.filter((r: any) => r?.rowType !== 'FINISHING');
                   const finOnlyRows = filteredRows.filter((r: any) => r?.rowType === 'FINISHING');

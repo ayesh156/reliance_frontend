@@ -1240,7 +1240,7 @@ export const LinePage: React.FC = () => {
           <Button
             onClick={() => setIsDailySewnReportOpen(true)}
             className="h-9 px-3 gap-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
-            title="View & Export Daily Sewn Output Register (PDF & CSV)"
+            title="View & Export Daily Sewn Output Register (PDF & Excel)"
           >
             <ClipboardList className="size-3.5" />
             <span>Daily Sewn Report</span>

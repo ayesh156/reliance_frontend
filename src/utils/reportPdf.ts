@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { exportToXlsx } from './excelExport';
 import {
   loadLogoAsDataUrl,
   drawStandardReportHeader,
@@ -614,7 +615,7 @@ const resolveStatusLabel = (r: any): string => {
 
 /**
  * Shared stage-wise column configuration used across Production Report Table UI,
- * Mobile Cards, Footer Totals, CSV Exports, and PDF Templates.
+ * Mobile Cards, Footer Totals, Excel Exports, and PDF Templates.
  * Every stage's `pdfWidth` values sum cleanly to 510.28pt (printable A4 width).
  */
 /**
@@ -626,7 +627,7 @@ export function buildProductionExportFilename(
   viewMode: 'active' | 'all' = 'all',
   startDate?: string | Date | null,
   endDate?: string | Date | null,
-  ext: 'pdf' | 'csv' = 'pdf'
+  ext: 'pdf' | 'xlsx' = 'pdf'
 ): string {
   const normStage = String(stageFilter || 'ALL STAGES').toUpperCase();
   const stageSlugMap: Record<string, string> = {
@@ -1228,7 +1229,7 @@ export function getProductionStageConfig(stageFilter?: string): {
 /**
  * Merges ProductionOrder batch rows and FinishingLog (`IRON` / `PACK`) items into a single
  * chronologically sorted list (newest first) for the unified `All Stages` report view,
- * PDF, and CSV exports.
+ * PDF, and Excel exports.
  */
 export function buildUnifiedAllStagesRows(batchRows: any[] = [], finishingItems: any[] = []): any[] {
   const mappedBatches = (batchRows || []).map((b) => ({
@@ -3023,7 +3024,7 @@ export async function generateStatementPdf(
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 11. MATERIAL AUDIT & USAGE REPORT (A4 PDF & CSV)
+// 11. MATERIAL AUDIT & USAGE REPORT (A4 PDF & EXCEL)
 // ══════════════════════════════════════════════════════════════════════════════
 
 export interface MaterialAuditMaterialInfo {
@@ -3076,7 +3077,7 @@ export interface MaterialAuditDateRange {
 }
 
 /**
- * Formats movement type enums into clean human-readable labels for PDF and CSV exports.
+ * Formats movement type enums into clean human-readable labels for PDF and Excel exports.
  */
 function formatMovementTypeLabel(type: MaterialAuditMovementRow['movementType']): string {
   switch (type) {
@@ -3096,7 +3097,7 @@ function formatMovementTypeLabel(type: MaterialAuditMovementRow['movementType'])
 }
 
 /**
- * Builds the standardized filename stem for Material Audit PDF and CSV exports.
+ * Builds the standardized filename stem for Material Audit PDF and Excel exports.
  */
 function buildMaterialAuditFilenameStem(
   material: MaterialAuditMaterialInfo,
@@ -3337,22 +3338,16 @@ export async function generateMaterialAuditPdf(
 }
 
 /**
- * Exports the filtered Material Audit & Usage Log to a UTF-8 CSV file with Excel BOM.
+ * Exports the filtered Material Audit & Usage Log as a native `.xlsx` workbook
+ * with auto-fit column widths, string-locked dates/codes, and formatted quantities.
  */
-export function exportMaterialAuditCsv(
+export function exportMaterialAuditExcel(
   material: MaterialAuditMaterialInfo,
   movements: MaterialAuditMovementRow[],
   dateRange: MaterialAuditDateRange = {},
   summary?: MaterialAuditSummary
 ): void {
   const unit = material.unit || 'YARDS';
-  const escapeCsv = (val: unknown): string => {
-    const str = String(val ?? '');
-    if (/[",\n\r]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
 
   const headers = [
     '#',
@@ -3371,75 +3366,89 @@ export function exportMaterialAuditCsv(
   const rows = movements.map((m, idx) => {
     const isDeduction = m.movementType === 'PRODUCTION_USE' || m.movementType === 'DAMAGE_WASTE';
     const dateStr = formatColomboDateTime(m.eventDate || m.createdAt);
+    const signedQty = isDeduction ? -Math.abs(Number(m.quantity || 0)) : Math.abs(Number(m.quantity || 0));
 
     return [
       idx + 1,
-      dateStr,
+      String(dateStr),
       formatMovementTypeLabel(m.movementType),
-      m.referenceCode || '-',
-      m.itemDescription || m.reference || '-',
-      `${isDeduction ? '-' : '+'}${m.quantity}`,
-      m.unit || unit,
-      m.movementType === 'PRODUCTION_USE' && m.piecesCut ? m.piecesCut : '',
-      m.previousStock,
-      m.newStock,
-      m.reference || '',
-    ].map(escapeCsv).join(',');
+      String(m.referenceCode || '-'),
+      String(m.itemDescription || m.reference || '-'),
+      signedQty,
+      String(m.unit || unit),
+      m.movementType === 'PRODUCTION_USE' && m.piecesCut ? Number(m.piecesCut) : '',
+      Number(m.previousStock ?? 0),
+      Number(m.newStock ?? 0),
+      String(m.reference || ''),
+    ];
   });
 
-  const summaryLines: string[] = [];
+  const summaryRows: (string | number)[][] = [];
   if (summary) {
-    const openingCsv = Number(summary.openingAdjustIn || 0);
-    const returnedCsv = Number(summary.returnedFromCutting || 0);
-    const grossCsv = Number(summary.grossOut ?? summary.totalOut);
-    summaryLines.push('');
-    summaryLines.push(
-      ['', '', 'SUMMARY', 'Purchased (+In)', '', `+${Number(summary.totalIn || 0).toFixed(2)}`, unit, '', '', '', '']
-        .map(escapeCsv)
-        .join(',')
-    );
-    if (openingCsv > 0) {
-      summaryLines.push(
-        ['', '', 'SUMMARY', 'Opening / Adjustment (+)', '', `+${openingCsv.toFixed(2)}`, unit, '', '', '', '']
-          .map(escapeCsv)
-          .join(',')
-      );
-    }
-    summaryLines.push(
-      [
+    const openingQty = Number(summary.openingAdjustIn || 0);
+    const returnedQty = Number(summary.returnedFromCutting || 0);
+    const grossQty = Number(summary.grossOut ?? summary.totalOut);
+    summaryRows.push([]);
+    summaryRows.push([
+      '',
+      '',
+      'SUMMARY',
+      'Purchased (+In)',
+      '',
+      Number(summary.totalIn || 0),
+      unit,
+      '',
+      '',
+      '',
+      '',
+    ]);
+    if (openingQty > 0) {
+      summaryRows.push([
         '',
         '',
         'SUMMARY',
-        returnedCsv > 0
-          ? `Used in Cutting (-Out) [Gross: ${grossCsv.toFixed(2)}, Returned: -${returnedCsv.toFixed(2)}]`
-          : 'Used in Cutting (-Out)',
+        'Opening / Adjustment (+)',
         '',
-        `-${Number(summary.totalOut || 0).toFixed(2)}`,
+        openingQty,
         unit,
-        summary.totalPiecesCut,
         '',
         '',
         '',
-      ]
-        .map(escapeCsv)
-        .join(',')
-    );
+        '',
+      ]);
+    }
+    summaryRows.push([
+      '',
+      '',
+      'SUMMARY',
+      returnedQty > 0
+        ? `Used in Cutting (-Out) [Gross: ${grossQty.toFixed(2)}, Returned: -${returnedQty.toFixed(2)}]`
+        : 'Used in Cutting (-Out)',
+      '',
+      -Math.abs(Number(summary.totalOut || 0)),
+      unit,
+      Number(summary.totalPiecesCut || 0),
+      '',
+      '',
+      '',
+    ]);
   }
 
-  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows, ...summaryLines].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${buildMaterialAuditFilenameStem(material, dateRange)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  exportToXlsx({
+    filename: `${buildMaterialAuditFilenameStem(material, dateRange)}.xlsx`,
+    sheetName: 'Material Audit',
+    headers,
+    rows,
+    summaryRows,
+    textColumns: [1, 2, 3, 4, 6, 10],
+    currencyColumns: [5, 8, 9],
+    integerColumns: [0, 7],
+    minColWidths: [6, 22, 22, 18, 28, 14, 10, 12, 16, 16, 26],
+  });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 12. DAILY SEWN OUTPUT REPORT (FACTORY SEWING REGISTER — A4 PDF & CSV)
+// 12. DAILY SEWN OUTPUT REPORT (FACTORY SEWING REGISTER — A4 PDF & EXCEL)
 // ══════════════════════════════════════════════════════════════════════════════
 
 export interface DailySewnLogRow {
@@ -3663,21 +3672,215 @@ export async function generateDailySewnOutputPdf(
   return doc;
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// 8. CUSTOMER DIRECTORY & DUE BALANCES CORPORATE A4 PDF
+// ══════════════════════════════════════════════════════════════════════════════
+
+export interface CustomerDirectoryRow {
+  id: number;
+  name: string;
+  type: 'WHOLESALE' | 'RETAIL' | string;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  fullAddress?: string | null;
+  nic?: string | null;
+  repName?: string | null;
+  creditLimit?: number;
+  totalInvoices?: number;
+  unpaidInvoicesCount?: number;
+  totalBilled?: number;
+  outstandingBalance: number;
+}
+
+export interface CustomersDirectoryPdfOptions {
+  filterLabel?: string;
+  generatedBy?: string;
+  filename?: string;
+}
+
 /**
- * Exports Daily Sewn Output Register rows to a UTF-8 CSV file with Excel BOM.
+ * Generates the official Reliance Corporate A4 PDF for the Customers & Due Balances report.
+ * Includes Page-1-only corporate letterhead, 4-card executive KPI strip, full unpaginated
+ * customer directory table with wrapped addresses, TOTAL footer row, and Colombo-local filename.
  */
-export function exportDailySewnCsv(
+export async function generateCustomersDirectoryPdf(
+  rows: CustomerDirectoryRow[],
+  options: CustomersDirectoryPdfOptions = {}
+): Promise<jsPDF> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const startX = 42.5;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const rightMargin = pageWidth - startX;
+  const contentWidth = rightMargin - startX; // 510.28pt
+
+  const logoData = await loadLogoAsDataUrl();
+  const generatedTimestamp = formatReportTimestamp(new Date());
+  const filterLabel = options.filterLabel || 'All Active Customers';
+  const generatedBy = options.generatedBy || 'System Administrator';
+
+  let curY = drawStandardReportHeader(doc, {
+    logoData,
+    reportTitle: 'CUSTOMER DIRECTORY & DUE REPORT',
+    generatedTimestamp,
+    generatedBy,
+    startX,
+    rightMargin,
+    metaRows: [
+      { label: 'FILTER', value: filterLabel, isBold: true },
+      { label: 'GENERATED', value: generatedTimestamp },
+      { label: 'PRINTED BY', value: generatedBy },
+    ],
+  });
+
+  // Compute authoritative totals from the complete filtered list
+  const totalCustomers = rows.length;
+  const customersWithDueCount = rows.filter((r) => Number(r.outstandingBalance || 0) > 0).length;
+  const settledCustomersCount = totalCustomers - customersWithDueCount;
+  const totalOutstandingDue = rows.reduce((sum, r) => sum + Number(r.outstandingBalance || 0), 0);
+  const totalBilledVolume = rows.reduce((sum, r) => sum + Number(r.totalBilled || 0), 0);
+
+  // 4-Card Executive Summary Strip
+  const kpiCards = [
+    {
+      label: 'TOTAL CUSTOMERS',
+      value: String(totalCustomers),
+    },
+    {
+      label: 'ACCOUNTS WITH DUE',
+      value: `${customersWithDueCount} Due (${settledCustomersCount} Settled)`,
+    },
+    {
+      label: 'TOTAL DUE BALANCE',
+      value: formatCurrency(totalOutstandingDue),
+    },
+    {
+      label: 'TOTAL BILLED',
+      value: formatCurrency(totalBilledVolume),
+    },
+  ];
+
+  const cardGap = 8;
+  const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
+  const cardHeight = 36;
+
+  kpiCards.forEach((card, idx) => {
+    const cardX = startX + idx * (cardWidth + cardGap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(70, 70, 70);
+    doc.text(card.label, cardX + 6, curY + 12);
+
+    doc.setFontSize(8.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.value, cardX + 6, curY + 26, { maxWidth: cardWidth - 12 });
+  });
+
+  curY += cardHeight + 12;
+
+  const tableRows = rows.map((r, idx) => {
+    const addrText =
+      r.fullAddress && r.fullAddress !== '-'
+        ? r.fullAddress
+        : [r.address, r.city].filter(Boolean).join(', ') || '-';
+    const dueBills = Number(r.unpaidInvoicesCount || 0);
+    const dueAmt = Number(r.outstandingBalance || 0);
+
+    return [
+      String(idx + 1),
+      r.name || '-',
+      r.phone || '-',
+      addrText,
+      dueBills > 0 ? String(dueBills) : '0',
+      formatAmountNum(dueAmt),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: curY,
+    margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+    theme: 'plain',
+    head: [['#', 'CUSTOMER NAME', 'MOBILE NO', 'ADDRESS / CITY', 'DUE BILLS', 'DUE BALANCE (RS.)']],
+    body: tableRows,
+    foot: [
+      [
+        {
+          content: `TOTAL (${totalCustomers} Customers)`,
+          colSpan: 4,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+        {
+          content: `${customersWithDueCount} Due`,
+          styles: { halign: 'center', fontStyle: 'bold' },
+        },
+        {
+          content: `Rs. ${formatAmountNum(totalOutstandingDue)}`,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+      ],
+    ],
+    headStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 6.5,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
+    },
+    bodyStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontSize: 6.8,
+      lineColor: [226, 232, 240],
+      lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+      cellPadding: { top: 3.5, bottom: 3.5, left: 3, right: 3 },
+      overflow: 'linebreak',
+    },
+    footStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [0, 0, 0],
+      fontSize: 7,
+      fontStyle: 'bold',
+      lineColor: [0, 0, 0],
+      lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
+      cellPadding: { top: 4.5, bottom: 4.5, left: 3, right: 3 },
+    },
+    columnStyles: {
+      0: { cellWidth: 22, halign: 'center' },
+      1: { cellWidth: 138, halign: 'left', fontStyle: 'bold' },
+      2: { cellWidth: 72, halign: 'left' },
+      3: { cellWidth: 154.28, halign: 'left' },
+      4: { cellWidth: 44, halign: 'center' },
+      5: { cellWidth: 80, halign: 'right', fontStyle: 'bold' },
+    },
+    rowPageBreak: 'avoid',
+    pageBreak: 'auto',
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+  });
+
+  drawStandardReportFooter(doc, 'Customer Directory & Due Report', startX, rightMargin);
+
+  const dateTag = formatLocalYMD(new Date());
+  const filename = options.filename || `reliance-customers-due-report-${dateTag}.pdf`;
+  doc.save(filename);
+  return doc;
+}
+
+/**
+ * Exports Daily Sewn Output Register rows as a native `.xlsx` workbook
+ * with auto-fit column widths, string-locked dates/codes/SKUs, and integer piece counts.
+ */
+export function exportDailySewnExcel(
   rows: DailySewnLogRow[],
   filters: DailySewnPdfFilters = {}
 ): void {
-  const escapeCsv = (val: unknown): string => {
-    const str = String(val ?? '');
-    if (/[",\n\r]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
   const chronological = [...rows].sort((a, b) => {
     const ta = new Date(a.timestamp).getTime();
     const tb = new Date(b.timestamp).getTime();
@@ -3710,43 +3913,48 @@ export function exportDailySewnCsv(
     'Cumulative Total (Pcs)',
   ];
 
-  const csvRows = chronological.map((r, idx) => {
+  const dataRows = chronological.map((r, idx) => {
     const qty = Number(r.sewnQty ?? r.quantity ?? 0);
     return [
       idx + 1,
-      r.sewnDateTime || formatColomboDateTime(r.timestamp),
-      r.sewnDate,
-      r.cuttingNo,
-      r.garmentName || r.productName || '-',
-      r.sku || '-',
-      r.operatorName || 'Supervisor',
+      String(r.sewnDateTime || formatColomboDateTime(r.timestamp)),
+      String(r.sewnDate || ''),
+      String(r.cuttingNo || ''),
+      String(r.garmentName || r.productName || '-'),
+      String(r.sku || '-'),
+      String(r.operatorName || 'Supervisor'),
       qty,
-      dayTotals.get(r.sewnDate) ?? r.dayTotalQty ?? qty,
-      dayCumulative.get(r.sewnDate) ?? r.cumulativeTotalQty ?? qty,
-    ]
-      .map(escapeCsv)
-      .join(',');
+      Number(dayTotals.get(r.sewnDate) ?? r.dayTotalQty ?? qty),
+      Number(dayCumulative.get(r.sewnDate) ?? r.cumulativeTotalQty ?? qty),
+    ];
   });
 
-  csvRows.push('');
-  csvRows.push(
-    ['', '', '', 'TOTAL', `${chronological.length} Entries`, '', '', runningCum, `${dayTotals.size} Days`, runningCum]
-      .map(escapeCsv)
-      .join(',')
-  );
+  const footerRow = [
+    '',
+    '',
+    '',
+    'TOTAL',
+    `${chronological.length} Entries`,
+    '',
+    '',
+    runningCum,
+    `${dayTotals.size} Days`,
+    runningCum,
+  ];
 
   const startYmd = filters.startDate || 'all';
   const endYmd = filters.endDate || formatLocalYMD(new Date());
-  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...csvRows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `reliance-daily-sewn-report-${startYmd}-to-${endYmd}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+
+  exportToXlsx({
+    filename: `reliance-daily-sewn-report-${startYmd}-to-${endYmd}.xlsx`,
+    sheetName: 'Daily Sewn Output',
+    headers,
+    rows: dataRows,
+    footerRow,
+    textColumns: [1, 2, 3, 4, 5, 6],
+    integerColumns: [0, 7, 8, 9],
+    minColWidths: [6, 22, 14, 16, 26, 16, 18, 16, 16, 22],
+  });
 }
 
 export const ReportPdf = {
@@ -3759,9 +3967,10 @@ export const ReportPdf = {
   generateMaterialProductionPdf,
   generateGarmentProductionPdf,
   generateMaterialAuditPdf,
-  exportMaterialAuditCsv,
+  exportMaterialAuditExcel,
   generateDailySewnOutputPdf,
-  exportDailySewnCsv,
+  exportDailySewnExcel,
+  generateCustomersDirectoryPdf,
   generateFinancialAuditPdf,
   generateStatementPdf,
   drawStandardReportHeader,

@@ -10,7 +10,7 @@ import { DatePicker } from '../ui/date-picker';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
   generateMaterialAuditPdf,
-  exportMaterialAuditCsv,
+  exportMaterialAuditExcel,
   type MaterialAuditSummary,
 } from '../../utils/reportPdf';
 import { formatColomboDateTime } from '../../utils/dateUtils';
@@ -364,11 +364,11 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
   };
 
   /**
-   * Exports the active filtered audit rows to a UTF-8 CSV file.
+   * Exports the active filtered audit rows to a native .xlsx Excel workbook.
    */
-  const handleExportCsv = () => {
+  const handleExportExcel = () => {
     if (!material) return;
-    exportMaterialAuditCsv(
+    exportMaterialAuditExcel(
       {
         id: material.id,
         name: material.name,
@@ -380,7 +380,7 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
       activeFilters,
       summary
     );
-    toast.success('Material Audit CSV exported');
+    toast.success('Material Audit Excel exported');
   };
 
   // Safe filter submission preventing page reload
@@ -514,12 +514,12 @@ export const MaterialMovementHistoryModal: React.FC<MaterialMovementHistoryModal
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleExportCsv}
+                onClick={handleExportExcel}
                 disabled={loading || filteredMovements.length === 0}
                 className="h-7 text-[11px] gap-1 cursor-pointer"
               >
                 <FileSpreadsheet className="size-3" />
-                Export CSV
+                Export Excel
               </Button>
               <Button
                 type="button"

@@ -23,7 +23,7 @@ import { get } from '../../lib/api';
 import { toast } from 'react-toastify';
 import {
   generateDailySewnOutputPdf,
-  exportDailySewnCsv,
+  exportDailySewnExcel,
   type DailySewnLogRow,
   type DailySewnLogSummary,
 } from '../../utils/reportPdf';
@@ -53,7 +53,7 @@ const PAGE_SIZE = 15;
  * Interactive Daily Sewn Output Report (Factory Sewing Register) Modal for Sewing Line Floor.
  * Fetches individual `LOG_SEWN` entries within strict Asia/Colombo (+05:30) day boundaries,
  * supports Today / This Week / This Month / Last Month / 2-click Custom DateRangePicker + Garment/Style filtering,
- * client-side pagination (15 rows/page), and exports full unpaginated A4 PDF & CSV registers.
+ * client-side pagination (15 rows/page), and exports full unpaginated A4 PDF & Excel registers.
  */
 export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
   open,
@@ -216,13 +216,16 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
     }
   };
 
-  const handleExportCsv = () => {
+  /**
+   * Exports the Daily Sewn Output Register rows to a native .xlsx workbook.
+   */
+  const handleExportExcel = () => {
     if (rows.length === 0) {
       toast.info('No daily sewn entries found for the selected period.');
       return;
     }
-    exportDailySewnCsv(rows, { startDate: startYmd, endDate: endYmd, styleLabel: selectedStyleLabel });
-    toast.success('Daily Sewn Output CSV exported');
+    exportDailySewnExcel(rows, { startDate: startYmd, endDate: endYmd, styleLabel: selectedStyleLabel });
+    toast.success('Daily Sewn Output Excel exported');
   };
 
   return (
@@ -239,12 +242,12 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleExportCsv}
+                onClick={handleExportExcel}
                 disabled={loading || rows.length === 0}
                 className="h-7 text-[11px] gap-1 cursor-pointer"
               >
                 <FileSpreadsheet className="size-3" />
-                Export CSV
+                Export Excel
               </Button>
               <Button
                 type="button"
