@@ -121,3 +121,4 @@ export function exportToXlsx({
   const safeFilename = filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`;
   XLSX.writeFile(wb, safeFilename);
 }
+

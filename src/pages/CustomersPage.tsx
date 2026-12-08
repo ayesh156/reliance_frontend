@@ -63,6 +63,8 @@ import {
   Download,
   SlidersHorizontal,
   Printer,
+  MapPin,
+  List,
 } from 'lucide-react';
 
 import { openWhatsAppChat, generateCustomerDebtSummaryWhatsAppMessage } from '../utils/whatsapp';
@@ -70,6 +72,7 @@ import { openWhatsAppChat, generateCustomerDebtSummaryWhatsAppMessage } from '..
 import { CustomerDueSettlementModal } from '../components/customers/CustomerDueSettlementModal';
 // Universal Customer Bill History Modal
 import { CustomerBillHistoryModal } from '../components/customers/CustomerBillHistoryModal';
+import { TownGroupedCustomersView } from '../components/customers/TownGroupedCustomersView';
 
 /**
  * Filter options for customer account types
@@ -120,6 +123,8 @@ export const CustomersPage: React.FC = () => {
 
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<'town' | 'directory'>('town');
+  const [townRefreshTrigger, setTownRefreshTrigger] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') || '');
   const [selectedType, setSelectedType] = useState<'ALL' | 'RETAIL' | 'WHOLESALE'>(() => {
     const t = searchParams.get('type');
@@ -179,6 +184,7 @@ export const CustomersPage: React.FC = () => {
   const [creditLimit, setCreditLimit] = useState<number | ''>('');
   const [outstandingBalance, setOutstandingBalance] = useState<number | ''>('');
   const [address, setAddress] = useState('');
+  const [city, setCity] = useState('');
   const [notes, setNotes] = useState('');
   
   // Enterprise Itemized Bill Settlement Modal States
@@ -302,6 +308,7 @@ export const CustomersPage: React.FC = () => {
    */
   const fetchCustomers = async () => {
     setLoading(true);
+    setTownRefreshTrigger((n) => n + 1);
     try {
       const data = await get<CustomerItem[]>('/customers');
       setCustomers(Array.isArray(data) ? data : []);
@@ -330,7 +337,8 @@ export const CustomersPage: React.FC = () => {
       setNic(cust.nic || '');
       setCreditLimit(cust.creditLimit || '');
       setOutstandingBalance(cust.outstandingBalance !== undefined ? cust.outstandingBalance : '');
-      setAddress(cust.address || cust.city || '');
+      setAddress(cust.address || '');
+      setCity(cust.city || '');
       setNotes(cust.notes || '');
     } else {
       setEditingCustomer(null);
@@ -342,6 +350,7 @@ export const CustomersPage: React.FC = () => {
       setCreditLimit('');
       setOutstandingBalance('');
       setAddress('');
+      setCity('');
       setNotes('');
     }
     setModalOpen(true);
@@ -381,6 +390,7 @@ export const CustomersPage: React.FC = () => {
         creditLimit: creditLimit ? Number(creditLimit) : 0,
         outstandingBalance: outstandingBalance !== '' ? Number(outstandingBalance) : 0,
         address: address.trim() || undefined,
+        city: city.trim() || undefined,
         notes: notes.trim() || undefined,
       };
 
@@ -477,9 +487,37 @@ export const CustomersPage: React.FC = () => {
             Manage retail shoppers, credit accounts, and wholesale client balances.
           </p>
         </div>
-        <Button onClick={() => openModal()} className="gap-2 h-9">
-          <Plus className="size-4" /> Add Customer
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-100/80 dark:bg-zinc-800/80">
+            <button
+              type="button"
+              onClick={() => setViewMode('town')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                viewMode === 'town'
+                  ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800'
+              }`}
+            >
+              <MapPin className="size-3.5 text-indigo-500" />
+              Town View
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('directory')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                viewMode === 'directory'
+                  ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800'
+              }`}
+            >
+              <List className="size-3.5" />
+              Directory
+            </button>
+          </div>
+          <Button onClick={() => openModal()} className="gap-2 h-9">
+            <Plus className="size-4" /> Add Customer
+          </Button>
+        </div>
       </div>
 
       {/* ── Summary KPI Cards Grid (Dense, Zero-Overflow Responsive 3 Columns on Tablet ~534px) ── */}
@@ -539,6 +577,20 @@ export const CustomersPage: React.FC = () => {
         </div>
       </div>
 
+      {/* ── Town-Grouped Expandable View (Default) vs Classic Directory View ── */}
+      {viewMode === 'town' ? (
+        <TownGroupedCustomersView
+          refreshTrigger={townRefreshTrigger}
+          onEditCustomer={(cust) => openModal(cust as CustomerItem)}
+          onSettleDue={(cust) => {
+            setSelectedSettlementCustomer(cust as CustomerItem);
+            setIsDueSettlementOpen(true);
+          }}
+          onPrintStatement={(cust) => handlePrintCustomerStatement80mm(cust as CustomerItem)}
+          onWhatsApp={(cust) => handleSendCustomerDebtWhatsApp(cust as CustomerItem)}
+        />
+      ) : (
+        <>
       {/* ── Mobile View (< 1024px): Search Bar + Collapsible Filters Drawer ── */}
       <div className="block lg:hidden bg-white dark:bg-zinc-900/60 p-3 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
         <div className="flex items-center gap-2">
@@ -1115,6 +1167,8 @@ export const CustomersPage: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Customer Create / Edit Dialog Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
@@ -1188,14 +1242,32 @@ export const CustomersPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Row 4 (Full Width): Address / City */}
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold">Address / City</label>
-                  <Input
-                    value={address}
-                    onChange={e => setAddress(e.target.value)}
-                    placeholder="Street address and city"
-                  />
+                {/* Row 4 (2 Columns): Town / City | Street Address */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">Town / City</label>
+                    <Input
+                      list="customer-town-suggestions"
+                      value={city}
+                      onChange={e => setCity(e.target.value)}
+                      placeholder="e.g. Kurunegala, Dambulla"
+                    />
+                    <datalist id="customer-town-suggestions">
+                      {Array.from(new Set(customers.map((c) => (c.city || '').trim()).filter(Boolean)))
+                        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+                        .map((t) => (
+                          <option key={t} value={t} />
+                        ))}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">Street Address</label>
+                    <Input
+                      value={address}
+                      onChange={e => setAddress(e.target.value)}
+                      placeholder="Street address"
+                    />
+                  </div>
                 </div>
 
                 {/* Row 5 (Full Width): Notes */}

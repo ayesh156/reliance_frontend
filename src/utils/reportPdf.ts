@@ -2090,21 +2090,24 @@ export interface SalesPdfOptions {
  * Maps row.userRole instead of row.customerType, cleanly defaulting to 'SYSTEM'.
  */
 export function formatSalesPdfRows(rawRows: SalesPdfRecord[]): any[] {
-  return rawRows.map((row) => {
-    const role = String(row.userRole || row.role || 'SYSTEM').toUpperCase();
-    return [
-      row.invoiceNumber || '-',
-      row.createdAt ? String(row.createdAt).split('T')[0] : '-',
-      row.customerName || 'Walk-in Customer',
-      role,
-      formatAmountNum(row.subtotal || 0),
-      Number(row.discount || 0) > 0 ? `-${formatAmountNum(row.discount || 0)}` : '-',
-      formatAmountNum(row.totalAmount || 0),
-      formatAmountNum(row.paidAmount || 0),
-      Number(row.dueAmount || 0) > 0 ? formatAmountNum(row.dueAmount || 0) : '-',
-      row.paymentMethod || 'CASH',
-    ];
-  });
+  return rawRows
+    .filter((row) => !(row as any).isReturnBill && Number(row.totalAmount || 0) >= 0)
+    .map((row) => {
+      const role = String(row.userRole || row.role || 'SYSTEM').toUpperCase();
+      const dueVal = Math.max(0, Number(row.dueAmount || 0));
+      return [
+        row.invoiceNumber || '-',
+        row.createdAt ? formatLocalYMD(row.createdAt) : '-',
+        row.customerName || 'Walk-in Customer',
+        role,
+        formatAmountNum(row.subtotal || 0),
+        Number(row.discount || 0) > 0 ? `-${formatAmountNum(row.discount || 0)}` : '-',
+        formatAmountNum(row.totalAmount || 0),
+        formatAmountNum(row.paidAmount || 0),
+        dueVal > 0 ? formatAmountNum(dueVal) : '-',
+        row.paymentMethod || 'CASH',
+      ];
+    });
 }
 
 /**
@@ -2150,7 +2153,18 @@ export async function generateSalesPdf(
     startY: curY,
     margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
     theme: 'plain',
-    head: [['INV #', 'DATE', 'CUSTOMER', 'ROLE', 'SUBTOTAL', 'DISC', 'NET TOTAL', 'PAID', 'DUE', 'METHOD']],
+    head: [[
+      { content: 'INV #', styles: { halign: 'left' } },
+      { content: 'DATE', styles: { halign: 'left' } },
+      { content: 'CUSTOMER', styles: { halign: 'left' } },
+      { content: 'ROLE', styles: { halign: 'center' } },
+      { content: 'SUBTOTAL', styles: { halign: 'right' } },
+      { content: 'DISC', styles: { halign: 'right' } },
+      { content: 'NET TOTAL', styles: { halign: 'right' } },
+      { content: 'PAID', styles: { halign: 'right' } },
+      { content: 'DUE', styles: { halign: 'right' } },
+      { content: 'METHOD', styles: { halign: 'center' } },
+    ]],
     body: rows,
     headStyles: {
       fillColor: [248, 250, 252],

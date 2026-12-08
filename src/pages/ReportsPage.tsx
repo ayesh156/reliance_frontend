@@ -8,6 +8,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
 import { DateRangePicker, type DateRange } from '../components/ui/date-range-picker';
+import { MonthYearPicker } from '../components/ui/month-year-picker';
 import { SearchableSelect, type SearchableSelectOption } from '../components/ui/searchable-select';
 import { TooltipSimple } from '../components/ui/tooltip';
 import { toast } from 'react-toastify';
@@ -77,6 +78,7 @@ import {
   ArrowRight,
   Eye,
   Check,
+  X,
   BarChart3,
   Sparkles,
   Droplets,
@@ -104,6 +106,7 @@ import {
 
 type ModuleKey =
   | 'sales'
+  | 'monthly_invoices'
   | 'returns'
   | 'inventory'
   | 'products'
@@ -126,6 +129,7 @@ interface TabItem {
 
 const MODULE_TABS: TabItem[] = [
   { key: 'sales', label: 'Sales & Invoices', icon: Receipt, description: 'Revenue, payment splits, discounts, and customer credit accumulation' },
+  { key: 'monthly_invoices', label: 'Monthly Invoices', icon: Calendar, description: 'Month-wise invoice report filterable by Month, Year, Town, Customer, and Sales Rep' },
   { key: 'expenses', label: 'Expenses & Operational Outflows', icon: ReceiptText, description: 'Period operational expenses, overheads, category breakdowns, and outflow ledger' },
   { key: 'cheques', label: 'Cheque Ledger & Forecast', icon: FileText, description: 'Received & realized cheques, upcoming maturities, realization alerts, and bounce rates' },
   { key: 'returns', label: 'Returns & Restock', icon: RotateCcw, description: 'Restocked quantities, refund reasons, cash vs credit adjustments' },
@@ -202,6 +206,23 @@ export const ReportsPage: React.FC = () => {
   // User / Sales Rep Filter & Staff Directory
   const [selectedUserId, setSelectedUserId] = useState<string>(initialUserId);
   const [staffUsers, setStaffUsers] = useState<Array<{ id: number; name: string; role?: string; email?: string }>>([]);
+
+  // Month-wise Invoice Report Filters (defaulting to current Asia/Colombo month & year)
+  const colomboMonthYear = useMemo(() => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Colombo',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(new Date()).split('-');
+    return {
+      year: Number(parts[0]) || new Date().getFullYear(),
+      month: Number(parts[1]) || (new Date().getMonth() + 1),
+    };
+  }, []);
+  const [monthlyMonth, setMonthlyMonth] = useState<number>(colomboMonthYear.month);
+  const [monthlyYear, setMonthlyYear] = useState<number>(colomboMonthYear.year);
+  const [monthlyTown, setMonthlyTown] = useState<string>('all');
+  const [monthlyCustomerId, setMonthlyCustomerId] = useState<string>('all');
 
   // Expense Primary & Sub-Category Filters & Master Categories
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(initialCategoryId);
@@ -459,6 +480,16 @@ export const ReportsPage: React.FC = () => {
       params.set('customerType', customerTypeFilter);
       params.set('sortBy', customerSortBy);
     }
+    if (activeModule === 'monthly_invoices') {
+      params.set('month', String(monthlyMonth));
+      params.set('year', String(monthlyYear));
+      if (monthlyTown && monthlyTown !== 'all') {
+        params.set('town', monthlyTown);
+      }
+      if (monthlyCustomerId && monthlyCustomerId !== 'all') {
+        params.set('customerId', monthlyCustomerId);
+      }
+    }
 
     if (activePreset === 'custom' && customRange?.from) {
       const startStr = format(customRange.from, 'yyyy-MM-dd');
@@ -513,7 +544,7 @@ export const ReportsPage: React.FC = () => {
     fetchReport();
     setSearchQuery('');
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -671,8 +702,12 @@ export const ReportsPage: React.FC = () => {
    */
   const handleExportInvoicesExcel = () => {
     try {
-      const invoices = reportData?.tableItems || [];
-      if (!invoices.length) {
+      const rawInvoices = reportData?.tableItems || [];
+      const invoices = rawInvoices.filter(
+        (inv: any) => !inv.isReturnBill && Number(inv.totalAmount || 0) >= 0
+      );
+      const returnItems = reportData?.returnItems || [];
+      if (!invoices.length && !returnItems.length) {
         toast.error('No invoices found to export for the selected date range');
         return;
       }
@@ -704,12 +739,13 @@ export const ReportsPage: React.FC = () => {
       let sumDue = 0;
 
       const dataRows = invoices.map((inv: any) => {
+        const isReturnBill = Boolean(inv.isReturnBill || Number(inv.totalAmount || 0) < 0);
         const sub = Number(inv.subtotal || 0);
         const disc = Number(inv.discount || 0);
         const ret = Number(inv.returnedAmount || 0);
         const net = Number(inv.totalAmount || 0);
-        const paid = Number(inv.paidAmount || 0);
-        const due = Number(inv.dueAmount || 0);
+        const paid = isReturnBill ? 0 : Number(inv.paidAmount || 0);
+        const due = isReturnBill ? 0 : Math.max(0, Number(inv.dueAmount || 0));
 
         sumSubTotal += sub;
         sumDiscount += disc;
@@ -756,9 +792,12 @@ export const ReportsPage: React.FC = () => {
         ];
       });
 
-      // Bottom Summary / Totals Row summing Sub Total, Discount, Returns, Net Total, Paid Amount, and Balance Due
+      // Bottom Summary / Totals Row reconciled with Sales & Revenue Report summary
+      const reconciledNetTotal = reportData?.summary?.netSales ?? sumNetTotal;
+      const reconciledPaid = reportData?.summary?.totalPaid ?? sumPaid;
+      const reconciledDue = reportData?.summary?.totalDue ?? Math.max(0, Math.round((reconciledNetTotal - reconciledPaid) * 100) / 100);
       const totalsRow = [
-        `TOTALS (${invoices.length} Invoices)`,
+        `TOTALS (${invoices.length} Sales Invoices)`,
         '',
         '',
         '',
@@ -767,14 +806,42 @@ export const ReportsPage: React.FC = () => {
         '',
         sumSubTotal,
         sumDiscount,
-        sumReturns,
-        sumNetTotal,
-        sumPaid,
+        reportData?.summary?.totalReturns ?? sumReturns,
+        reconciledNetTotal,
+        reconciledPaid,
         '',
-        sumDue,
+        reconciledDue,
         '',
         '',
       ];
+
+      // Append separate Sales Returns & Credit Notes section if returns exist
+      const exportRows: any[][] = [...dataRows];
+      if (returnItems.length > 0) {
+        exportRows.push([]);
+        exportRows.push(['SALES RETURNS & CREDIT NOTES (DEDUCTIONS)', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+        exportRows.push(['Return Inv #', 'Date', 'Type', 'Customer Name', 'Customer Phone', '', 'Reason', '', '', 'Return Amount (Rs.)', '', '', '', '', 'Sales Rep', 'Role']);
+        for (const ret of returnItems) {
+          exportRows.push([
+            String(ret.invoiceNumber || ''),
+            String(ret.dateYmd || formatLocalYMD(ret.createdAt)),
+            ret.type === 'RETURN_BILL' ? 'Return Bill' : 'Item Return',
+            String(ret.customerName || 'Walk-in Customer'),
+            String(ret.customerPhone || '-'),
+            '',
+            String(ret.reason || 'Return'),
+            0,
+            0,
+            Number(ret.returnAmount || 0),
+            0,
+            0,
+            '',
+            0,
+            String(ret.salesRep || '-'),
+            String(ret.userRole || 'SYSTEM'),
+          ]);
+        }
+      }
 
       const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
       const endTag = reportData?.dateFilter?.endDate
@@ -785,7 +852,7 @@ export const ReportsPage: React.FC = () => {
         filename: `Invoices_Report_${startTag}_to_${endTag}.xlsx`,
         sheetName: 'Invoices Report',
         headers,
-        rows: dataRows,
+        rows: exportRows,
         footerRow: totalsRow,
         textColumns: [0, 1, 2, 3, 4, 5, 6, 12, 14, 15],
         currencyColumns: [7, 8, 9, 10, 11, 13],
@@ -794,6 +861,99 @@ export const ReportsPage: React.FC = () => {
       toast.success(`Invoices Excel exported successfully (${invoices.length} invoices)!`);
     } catch (err: any) {
       toast.error(err.message || 'Failed to export Invoices Excel sheet');
+    }
+  };
+
+  /**
+   * 4b. Month-wise Invoice Report Native .xlsx Export
+   * Exports all 11 financial columns with Asia/Colombo date formatting and reconciled totals.
+   */
+  const handleExportMonthlyInvoicesExcel = () => {
+    try {
+      const invoices = reportData?.tableItems || [];
+      if (!invoices.length) {
+        toast.error('No invoices found for the selected month');
+        return;
+      }
+
+      const headers = [
+        'Invoice #',
+        'Date',
+        'Town',
+        'Customer / Shop',
+        'Rep / Role',
+        'Subtotal (Rs.)',
+        'Discount (Rs.)',
+        'Returns (Rs.)',
+        'Net Amount (Rs.)',
+        'Paid Amount (Rs.)',
+        'Outstanding Due (Rs.)',
+      ];
+
+      let sumSubtotal = 0;
+      let sumDiscount = 0;
+      let sumReturns = 0;
+
+      const dataRows = invoices.map((inv: any) => {
+        const isReturnBill = Boolean(inv.isReturnBill || Number(inv.totalAmount || 0) < 0);
+        const sub = Number(inv.subtotal || 0);
+        const disc = Number(inv.discount || 0);
+        const ret = Number(inv.returnedAmount || 0);
+        const net = Number(inv.totalAmount || 0);
+        const paid = isReturnBill ? 0 : Number(inv.paidAmount || 0);
+        const due = isReturnBill ? 0 : Math.max(0, Number(inv.dueAmount || 0));
+
+        sumSubtotal += sub;
+        sumDiscount += disc;
+        sumReturns += ret;
+
+        return [
+          String(inv.invoiceNumber || ''),
+          String(inv.dateYmd || formatLocalYMD(inv.createdAt)),
+          String(inv.town || 'Unassigned'),
+          String(inv.customerName || 'Walk-in Customer'),
+          String(inv.repRoleLabel || `${inv.salesRep || '-'} (${inv.userRole || 'SYSTEM'})`),
+          sub,
+          disc,
+          ret,
+          net,
+          paid,
+          due,
+        ];
+      });
+
+      const reconciledNet = reportData?.summary?.netSales ?? 0;
+      const reconciledPaid = reportData?.summary?.totalPaid ?? 0;
+      const reconciledDue = reportData?.summary?.totalDue ?? Math.max(0, reconciledNet - reconciledPaid);
+
+      const totalsRow = [
+        `TOTALS (${invoices.length} Invoices)`,
+        '',
+        '',
+        '',
+        '',
+        sumSubtotal,
+        sumDiscount,
+        reportData?.summary?.totalReturns ?? sumReturns,
+        reconciledNet,
+        reconciledPaid,
+        reconciledDue,
+      ];
+
+      const monthPad = String(monthlyMonth).padStart(2, '0');
+      exportToXlsx({
+        filename: `Monthly_Invoices_${monthlyYear}-${monthPad}.xlsx`,
+        sheetName: `Invoices ${monthlyYear}-${monthPad}`,
+        headers,
+        rows: dataRows,
+        footerRow: totalsRow,
+        textColumns: [0, 1, 2, 3, 4],
+        currencyColumns: [5, 6, 7, 8, 9, 10],
+        minColWidths: [14, 14, 18, 24, 22, 15, 14, 14, 16, 16, 18],
+      });
+      toast.success(`Monthly Invoices Excel exported (${invoices.length} invoices)!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to export Monthly Invoices Excel');
     }
   };
 
@@ -1972,6 +2132,31 @@ export const ReportsPage: React.FC = () => {
             )}
 
             {/* Expenses: Export Expenses Excel */}
+            {activeModule === 'monthly_invoices' && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
+                </div>
+              </>
+            )}
+
             {activeModule === 'expenses' && (
               <TooltipSimple content="Export Expenses Ledger to Excel" side="top">
                 <Button
@@ -2048,6 +2233,24 @@ export const ReportsPage: React.FC = () => {
                 >
                   <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="hidden sm:inline">Export Invoices Excel</span>
+                  <span className="sm:hidden">Excel</span>
+                </Button>
+              </TooltipSimple>
+            )}
+
+            {/* Monthly Invoices: Export Excel */}
+            {activeModule === 'monthly_invoices' && (
+              <TooltipSimple content="Export Monthly Invoices to Excel" side="top">
+                <Button
+                  onClick={handleExportMonthlyInvoicesExcel}
+                  disabled={loading || !reportData || (reportData?.tableItems?.length || 0) === 0}
+                  variant="outline"
+                  className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                  title="Export Monthly Invoices Excel"
+                  aria-label="Export Monthly Invoices Excel"
+                >
+                  <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="hidden sm:inline">Export Monthly Excel</span>
                   <span className="sm:hidden">Excel</span>
                 </Button>
               </TooltipSimple>
@@ -2214,6 +2417,140 @@ export const ReportsPage: React.FC = () => {
                 className="h-9 text-xs rounded-xl w-full font-semibold"
               />
             </div>
+          </div>
+        ) : activeModule === 'monthly_invoices' ? (
+          <div className="w-full space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5 w-full min-w-0">
+              <MonthYearPicker
+                month={monthlyMonth}
+                year={monthlyYear}
+                onChange={(m, y) => {
+                  setMonthlyMonth(m);
+                  setMonthlyYear(y);
+                  setCurrentPage(1);
+                }}
+                dark={dark}
+              />
+
+              {/* Town Filter (Sorted ASC) */}
+              <div className="w-full sm:w-44 min-w-0 shrink-0">
+                <SearchableSelect
+                  value={monthlyTown}
+                  onValueChange={(val) => {
+                    setMonthlyTown(val || 'all');
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: 'all', label: 'All Towns' },
+                    ...((reportData?.availableTowns || []) as string[]).map((t) => ({
+                      value: t,
+                      label: t,
+                    })),
+                  ]}
+                  placeholder="All Towns"
+                  searchPlaceholder="Search town..."
+                  dark={dark}
+                  className="h-9 text-xs rounded-xl w-full font-semibold"
+                />
+              </div>
+
+              {/* Customer Filter (Sorted ASC) */}
+              <div className="w-full sm:w-48 min-w-0 shrink-0">
+                <SearchableSelect
+                  value={monthlyCustomerId}
+                  onValueChange={(val) => {
+                    setMonthlyCustomerId(val || 'all');
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: 'all', label: 'All Customers' },
+                    ...((reportData?.availableCustomers || []) as Array<{ id: number; name: string }>).map((c) => ({
+                      value: String(c.id),
+                      label: c.name,
+                    })),
+                  ]}
+                  placeholder="All Customers"
+                  searchPlaceholder="Search customer..."
+                  dark={dark}
+                  className="h-9 text-xs rounded-xl w-full font-semibold"
+                />
+              </div>
+
+              {/* Sales Rep Filter (Non-Rep roles) */}
+              {!isRep && (
+                <div className="w-full sm:w-44 min-w-0 shrink-0">
+                  <SearchableSelect
+                    value={selectedUserId}
+                    onValueChange={(val) => {
+                      setSelectedUserId(val || 'all');
+                      setCurrentPage(1);
+                    }}
+                    options={[
+                      { value: 'all', label: 'All Sales Reps' },
+                      ...staffUsers.map((u) => ({
+                        value: String(u.id),
+                        label: `${u.name} (${u.role || 'STAFF'})`,
+                      })),
+                    ]}
+                    placeholder="All Sales Reps"
+                    searchPlaceholder="Search rep..."
+                    dark={dark}
+                    className="h-9 text-xs rounded-xl w-full font-semibold"
+                  />
+                </div>
+              )}
+
+              {(monthlyTown !== 'all' || monthlyCustomerId !== 'all' || (!isRep && selectedUserId !== 'all') || monthlyMonth !== colomboMonthYear.month || monthlyYear !== colomboMonthYear.year) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setMonthlyMonth(colomboMonthYear.month);
+                    setMonthlyYear(colomboMonthYear.year);
+                    setMonthlyTown('all');
+                    setMonthlyCustomerId('all');
+                    if (!isRep) setSelectedUserId('all');
+                    setCurrentPage(1);
+                  }}
+                  className="h-9 text-xs gap-1 rounded-xl text-slate-500 hover:text-rose-600"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Filters
+                </Button>
+              )}
+            </div>
+
+            {/* Active Filter Chips */}
+            {(monthlyTown !== 'all' || monthlyCustomerId !== 'all' || (!isRep && selectedUserId !== 'all')) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-zinc-800/80">
+                <span className="text-[11px] font-medium text-slate-400 mr-1">Active Filters:</span>
+                {monthlyTown !== 'all' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">
+                    Town: {monthlyTown}
+                    <button type="button" onClick={() => setMonthlyTown('all')} className="hover:text-rose-600 cursor-pointer">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {monthlyCustomerId !== 'all' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+                    Customer: {((reportData?.availableCustomers || []) as Array<{ id: number; name: string }>).find((c) => String(c.id) === monthlyCustomerId)?.name || monthlyCustomerId}
+                    <button type="button" onClick={() => setMonthlyCustomerId('all')} className="hover:text-rose-600 cursor-pointer">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {!isRep && selectedUserId !== 'all' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800">
+                    Rep: {staffUsers.find((u) => String(u.id) === selectedUserId)?.name || selectedUserId}
+                    <button type="button" onClick={() => setSelectedUserId('all')} className="hover:text-rose-600 cursor-pointer">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         ) : (
         <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2.5 w-full min-w-0">
@@ -2615,9 +2952,89 @@ export const ReportsPage: React.FC = () => {
                     </p>
                     <p className="text-[11px] text-slate-400 mt-1">Gross Profit: {formatRs(grossProfitVal)}</p>
                   </div>
+
+                  {/* 5-8. Reconciliation Strip: Gross Sales, Total Returns, Total Paid, Outstanding Due */}
+                  <div className={`p-3 sm:p-3.5 rounded-2xl border ${dark ? 'bg-zinc-900/50 border-zinc-800/70' : 'bg-slate-50/80 border-slate-200'}`}>
+                    <p className="text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Gross Sales</p>
+                    <p className="text-base font-bold mt-0.5 text-slate-800 dark:text-zinc-100 font-mono tabular-nums">
+                      {formatRs(summary.grossSales ?? summary.grossRevenue ?? 0)}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{summary.orderCount || 0} Sales Invoices</p>
+                  </div>
+                  <div className={`p-3 sm:p-3.5 rounded-2xl border ${dark ? 'bg-zinc-900/50 border-zinc-800/70' : 'bg-amber-50/50 border-amber-200/80'}`}>
+                    <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider">Total Returns</p>
+                    <p className="text-base font-bold mt-0.5 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+                      -{formatRs(summary.totalReturns || 0)}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{summary.returnCount ?? (reportData?.returnItems?.length || 0)} Return Deductions</p>
+                  </div>
+                  <div className={`p-3 sm:p-3.5 rounded-2xl border ${dark ? 'bg-zinc-900/50 border-zinc-800/70' : 'bg-blue-50/50 border-blue-200/80'}`}>
+                    <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wider">Total Paid</p>
+                    <p className="text-base font-bold mt-0.5 text-blue-600 dark:text-blue-400 font-mono tabular-nums">
+                      {formatRs(summary.totalPaid || 0)}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Actual Collected Payments</p>
+                  </div>
+                  <div className={`p-3 sm:p-3.5 rounded-2xl border ${dark ? 'bg-zinc-900/50 border-zinc-800/70' : 'bg-rose-50/50 border-rose-200/80'}`}>
+                    <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider">Outstanding Due</p>
+                    <p className="text-base font-bold mt-0.5 text-rose-600 dark:text-rose-400 font-mono tabular-nums">
+                      {formatRs(summary.totalDue || 0)}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Net Sales - Total Paid</p>
+                  </div>
                 </>
               );
             })()}
+
+            {activeModule === 'monthly_invoices' && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
+                </div>
+              </>
+            )}
+
+            {activeModule === 'monthly_invoices' && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
+                </div>
+              </>
+            )}
 
             {activeModule === 'expenses' && (
               <>
@@ -3683,7 +4100,32 @@ export const ReportsPage: React.FC = () => {
                       </>
                     )}
 
-                    {activeModule === 'expenses' && (
+                    {activeModule === 'monthly_invoices' && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
+                </div>
+              </>
+            )}
+
+            {activeModule === 'expenses' && (
                       <>
                         <th className="py-2.5 px-3 font-semibold w-24 min-w-[90px]">Expense Code</th>
                         <th className="py-2.5 px-3 font-semibold w-24 min-w-[90px]">Date</th>
@@ -3816,6 +4258,22 @@ export const ReportsPage: React.FC = () => {
                         <th className="py-2.5 px-3 font-semibold text-right w-36">Due Balance</th>
                       </>
                     )}
+
+                    {activeModule === 'monthly_invoices' && (
+                      <>
+                        <th className="py-2.5 px-3 font-semibold w-24">Invoice #</th>
+                        <th className="py-2.5 px-3 font-semibold w-24">Date</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[100px]">Town</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[150px]">Customer / Shop</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[110px]">Rep / Role</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-24">Subtotal</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-20">Discount</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-24">Returns</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-24">Net Amount</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-24">Paid Amount</th>
+                        <th className="py-2.5 px-3 font-semibold text-right w-28">Outstanding Due</th>
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
@@ -3845,10 +4303,51 @@ export const ReportsPage: React.FC = () => {
                             isStripe ? (dark ? 'bg-zinc-900/30' : 'bg-slate-50/50') : ''
                           }`}
                         >
+                          {activeModule === 'monthly_invoices' && (
+                            <>
+                              <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                                {row.invoiceNumber}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                                {row.dateYmd || formatLocalYMD(row.createdAt)}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                                {row.town || 'Unassigned'}
+                              </td>
+                              <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-zinc-100">
+                                {row.customerName}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap text-xs">
+                                <span className="text-slate-700 dark:text-zinc-300">{row.salesRep || '-'}</span>{' '}
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${getRoleBadgeStyle(row.userRole)}`}>
+                                  {row.userRole || 'SYSTEM'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                {formatRs(row.subtotal)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                                {Number(row.discount || 0) > 0 ? `-${formatRs(row.discount)}` : '-'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                                {Number(row.returnedAmount || 0) > 0 ? formatRs(row.returnedAmount) : '-'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                                {formatRs(row.totalAmount)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                {formatRs(row.paidAmount)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                                {Number(row.dueAmount || 0) > 0 ? formatRs(row.dueAmount) : '-'}
+                              </td>
+                            </>
+                          )}
+
                           {activeModule === 'sales' && (
                             <>
                               <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">{row.invoiceNumber}</td>
-                              <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.createdAt?.split('T')[0]}</td>
+                              <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.dateYmd || formatLocalYMD(row.createdAt)}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
                                 <div className="flex items-center gap-1.5">
                                   <span>{row.customerName}</span>
@@ -3893,7 +4392,32 @@ export const ReportsPage: React.FC = () => {
                             </>
                           )}
 
-                          {activeModule === 'expenses' && (
+                          {activeModule === 'monthly_invoices' && (
+              <>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
+                </div>
+                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
+                </div>
+              </>
+            )}
+
+            {activeModule === 'expenses' && (
                             <>
                               <td className="py-2.5 px-3 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">{row.code}</td>
                               <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-zinc-400 whitespace-nowrap">{row.date ? row.date.split('T')[0] : '-'}</td>
@@ -4198,7 +4722,7 @@ export const ReportsPage: React.FC = () => {
                               <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">{row.invoiceNumber}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">{row.customerName}</td>
                               <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-400 whitespace-nowrap">{row.cashier}</td>
-                              <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.createdAt?.split('T')[0]}</td>
+                              <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.dateYmd || formatLocalYMD(row.createdAt)}</td>
                               <td className="py-2.5 px-3 text-amber-600 dark:text-amber-400 whitespace-nowrap">{row.updatedAt?.split('T')[0]}</td>
                               <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-700 dark:text-zinc-300 whitespace-nowrap">+{row.timeDeltaMinutes}m</td>
                               <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">{formatRs(row.totalAmount)}</td>
@@ -4360,6 +4884,68 @@ export const ReportsPage: React.FC = () => {
                     })
                   )}
                 </tbody>
+                {activeModule === 'monthly_invoices' && filteredRows.length > 0 && (
+                  <tfoot>
+                    <tr className={`border-t-2 font-bold text-xs ${dark ? 'border-zinc-700 bg-zinc-900/90 text-zinc-100' : 'border-slate-300 bg-slate-50 text-slate-900'}`}>
+                      <td className="py-2.5 px-3 uppercase tracking-wider" colSpan={5}>
+                        TOTALS ({summary.orderCount ?? filteredRows.length} Invoices)
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                        {formatRs(summary.totalSubtotal || 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-500 whitespace-nowrap">
+                        {Number(summary.totalDiscount || 0) > 0 ? `-${formatRs(summary.totalDiscount)}` : '-'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                        {formatRs(summary.totalReturns || 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                        {formatRs(summary.netSales || 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                        {formatRs(summary.totalPaid || 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                        {formatRs(summary.totalDue || 0)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+
+                {activeModule === 'sales' && filteredRows.length > 0 && (() => {
+                  const sumSub = filteredRows.reduce((s: number, r: any) => s + Number(r.subtotal || 0), 0);
+                  const sumDisc = filteredRows.reduce((s: number, r: any) => s + Number(r.discount || 0), 0);
+                  const sumNet = filteredRows.reduce((s: number, r: any) => s + Number(r.totalAmount || 0), 0);
+                  const sumPaid = filteredRows.reduce((s: number, r: any) => s + Number(r.paidAmount || 0), 0);
+                  const sumDue = filteredRows.reduce((s: number, r: any) => s + Number(r.dueAmount || 0), 0);
+
+                  return (
+                    <tfoot>
+                      <tr className={`border-t-2 font-bold text-xs ${dark ? 'border-zinc-700 bg-zinc-900/90 text-zinc-100' : 'border-slate-300 bg-slate-50 text-slate-900'}`}>
+                        <td className="py-2.5 px-3 uppercase tracking-wider" colSpan={4}>
+                          TOTAL ({filteredRows.length} Sales Invoices)
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                          {formatRs(sumSub)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-500 whitespace-nowrap">
+                          {sumDisc > 0 ? `-${formatRs(sumDisc)}` : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                          {formatRs(sumNet)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                          {formatRs(sumPaid)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                          {formatRs(sumDue)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
+
                 {activeModule === 'customers' && filteredRows.length > 0 && (() => {
                   const totalFilteredBilled = filteredRows.reduce((s: number, r: any) => s + Number(r.totalBilled || 0), 0);
                   const totalFilteredDue = filteredRows.reduce((s: number, r: any) => s + Number(r.outstandingBalance || 0), 0);
@@ -4469,6 +5055,70 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Separate Sales Returns & Credit Notes Table (Never mixed with Sales Invoices) */}
+          {activeModule === 'sales' && Array.isArray(reportData?.returnItems) && reportData.returnItems.length > 0 && (
+            <div className={`mt-4 rounded-2xl border overflow-hidden ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+              <div className={`px-4 py-3 border-b flex items-center justify-between ${dark ? 'border-zinc-800 bg-amber-950/20' : 'border-amber-200/80 bg-amber-50/60'}`}>
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                    Sales Returns & Credit Notes ({reportData.returnItems.length})
+                  </h4>
+                </div>
+                <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400">
+                  Total Deducted: -{formatRs(summary.totalReturns || 0)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead>
+                    <tr className={`border-b ${dark ? 'bg-zinc-950/80 border-zinc-800 text-zinc-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                      <th className="py-2.5 px-3 font-semibold">Return Inv #</th>
+                      <th className="py-2.5 px-3 font-semibold">Date</th>
+                      <th className="py-2.5 px-3 font-semibold">Customer</th>
+                      <th className="py-2.5 px-3 font-semibold">Rep / Role</th>
+                      <th className="py-2.5 px-3 font-semibold">Type</th>
+                      <th className="py-2.5 px-3 font-semibold">Reason</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Return Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
+                    {reportData.returnItems.map((ret: any) => (
+                      <tr key={ret.id} className="hover:bg-amber-50/30 dark:hover:bg-zinc-800/40">
+                        <td className="py-2.5 px-3 font-mono font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                          {ret.invoiceNumber}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                          {ret.dateYmd || formatLocalYMD(ret.createdAt)}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200">
+                          {ret.customerName}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span>{ret.salesRep || '-'}</span>{' '}
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${getRoleBadgeStyle(ret.userRole)}`}>
+                            {ret.userRole || 'SYSTEM'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <Badge variant="outline" className="text-[10px] border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300">
+                            {ret.type === 'RETURN_BILL' ? 'Return Bill' : 'Item Return'}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-500 dark:text-zinc-400">
+                          {ret.reason || 'Customer Return'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                          -{formatRs(ret.returnAmount || 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
