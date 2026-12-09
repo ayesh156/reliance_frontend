@@ -1,5 +1,5 @@
 import JsBarcode from 'jsbarcode';
-import { parseChequeMetadata } from './chequeParser';
+import { parseChequeMetadata, formatChequeStatusLabel } from './chequeParser';
 
 export interface ThermalOrderItem {
   id?: number | string;
@@ -333,13 +333,14 @@ export const generate80mmThermalReceiptHtml = (
     bankName?: string;
     chequeDate?: string;
     chequeStatus?: string;
+    chequeDescription?: string;
     fullChequeAmount?: number;
     residualNotes?: string;
   }
   const itemizedPayments: ResolvedPayment[] = [];
 
   if (Array.isArray(order.payments) && order.payments.length > 0) {
-    order.payments.forEach((p) => {
+    order.payments.forEach((p: any) => {
       const amt = Number(p.amount) || 0;
       if (amt > 0) {
         const pMethod = String(p.method || 'CASH').toUpperCase();
@@ -352,6 +353,7 @@ export const generate80mmThermalReceiptHtml = (
           bankName: parsed.bankAndTown || p.bankName || undefined,
           chequeDate: parsed.maturityDate || (p.paymentDate ? String(p.paymentDate).split('T')[0] : (p.date ? String(p.date).split('T')[0] : undefined)),
           chequeStatus: parsed.chequeStatus || p.chequeStatus || undefined,
+          chequeDescription: p.chequeDescription ? String(p.chequeDescription).trim() : undefined,
           fullChequeAmount: parsed.fullChequeAmount || p.fullChequeAmount || undefined,
           residualNotes: parsed.residualNotes || undefined,
         });
@@ -515,13 +517,16 @@ export const generate80mmThermalReceiptHtml = (
       const ref = p.reference;
 
       let detailsHtml = '';
-      if (isChq && (chqNum || bName || chqDate || p.chequeStatus || p.residualNotes || (p.fullChequeAmount && p.fullChequeAmount > p.amount))) {
+      const chqStatusLabel = isChq && p.chequeStatus ? formatChequeStatusLabel(p.chequeStatus) : '';
+      const isReturnedChq = isChq && chqStatusLabel === 'RETURNED';
+      if (isChq && (chqNum || bName || chqDate || p.chequeStatus || p.chequeDescription || p.residualNotes || (p.fullChequeAmount && p.fullChequeAmount > p.amount))) {
         detailsHtml = `
         <div style="font-size: 10px; line-height: 1.3; font-weight: 700; padding-left: 5px; border-left: 1.5px solid #000000; margin-top: 1.5px; margin-bottom: 2px; width: 100%; box-sizing: border-box;">
           ${chqNum ? `<div class="flex-between"><span>&bull; Cheque #:</span><span style="font-weight: 800; text-align: right; white-space: nowrap;">${chqNum}</span></div>` : ''}
           ${bName ? `<div class="flex-between"><span style="max-width: 45%; white-space: nowrap;">&bull; Bank &amp; Town:</span><span style="font-weight: 800; text-align: right; max-width: 55%; word-break: break-word; overflow: hidden;">${bName}</span></div>` : ''}
           ${chqDate ? `<div class="flex-between"><span>&bull; Pass / Maturity:</span><span style="font-weight: 800; text-align: right; white-space: nowrap;">${chqDate}</span></div>` : ''}
-          ${p.chequeStatus ? `<div class="flex-between"><span>&bull; Status:</span><span style="font-weight: 800; text-transform: uppercase; text-align: right;">${p.chequeStatus}</span></div>` : ''}
+          ${p.chequeStatus ? `<div class="flex-between"><span>&bull; Status:</span><span style="font-weight: 900; text-transform: uppercase; text-align: right;${isReturnedChq ? ' border: 1px solid #000000; color: #000000; background: transparent; padding: 0 3px;' : ''}">${isReturnedChq ? '[RETURNED]' : chqStatusLabel}</span></div>` : ''}
+          ${p.chequeDescription ? `<div class="flex-between"><span style="max-width: 40%;">&bull; Note / Reason:</span><span style="font-weight: 800; text-align: right; max-width: 60%; word-break: break-word;">${p.chequeDescription}</span></div>` : ''}
           ${p.fullChequeAmount && p.fullChequeAmount > p.amount ? `
           <div style="border-top: 1px dashed #000000; padding-top: 1.5px; margin-top: 1.5px; width: 100%; box-sizing: border-box;">
             <div class="flex-between"><span>&bull; Full Chq Val:</span><span style="font-weight: 800; text-align: right; white-space: nowrap;">Rs. ${formatReceiptPrice(p.fullChequeAmount)}</span></div>
@@ -783,6 +788,15 @@ export const generate80mmThermalReceiptHtml = (
 
       ${paymentsHtml}
 
+      ${(() => {
+        const returnedChqSum = itemizedPayments
+          .filter((p) => p.method === 'CHEQUE' && formatChequeStatusLabel(p.chequeStatus) === 'RETURNED')
+          .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        return returnedChqSum > 0
+          ? `<div class="flex-between" style="font-weight: 800;"><span>Returned Cheque(s):</span><span style="text-align: right; white-space: nowrap;">${formatReceiptPrice(returnedChqSum)}</span></div>`
+          : '';
+      })()}
+
       ${balanceDue > 0 && hasCustomerAccount ? `
       <div class="flex-between" style="font-weight: 700;">
         <span>Bill Credit (Unpaid):</span>
@@ -928,11 +942,12 @@ export const generateConsolidatedChequeReceipt80mmHtml = (
         <img src="/images/logo.jpg" alt="RELIANCE" class="receipt-logo" onerror="this.style.display='none'" />
         <div style="text-align: left;">
           <div style="font-size: 18px; font-weight: 900; letter-spacing: 1.5px; line-height: 1.1;">RELIANCE</div>
-          <div style="font-size: 9.5px; font-weight: 700; letter-spacing: 0.8px;">CLOTHING STORE</div>
+          <div style="font-size: 9.5px; font-weight: 700; letter-spacing: 0.8px;">BRANDED MENS CLOTHING</div>
         </div>
       </div>
       <div style="font-size: 9px; line-height: 1.25; font-weight: 700;">
-        Pothuhera, Kurunegala • 078 323 3760
+        Mawarala Road, Makandura, Matara<br />
+        Hotline: 041-2268739 / 071-1350123
       </div>
       <div style="font-size: 13px; font-weight: 900; margin-top: 4px; padding: 2px 0; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; letter-spacing: 0.5px;">
         CONSOLIDATED PAYMENT RECEIPT
@@ -1020,7 +1035,7 @@ export const generateConsolidatedChequeReceipt80mmHtml = (
       </div>
       <div style="text-align: center; width: 45%;">
         <div style="border-top: 1.5px dashed #000; width: 100%; margin-bottom: 3px;"></div>
-        <span style="font-size: 9px; font-weight: 800; text-transform: uppercase;">Authorized Sign</span>
+        <span style="font-size: 9px; font-weight: 800; text-transform: uppercase;">Rep Sign</span>
       </div>
     </div>
 
@@ -1066,6 +1081,7 @@ export const generateCustomerPaymentStatement80mmHtml = (
   let totalPaidSum = 0;
   let methodCash = 0;
   let methodCheque = 0;
+  let returnedChequesTotal = 0;
   let methodReturn = 0;
   let methodOther = 0;
 
@@ -1085,25 +1101,39 @@ export const generateCustomerPaymentStatement80mmHtml = (
     const paymentRowsHtml = paymentsList.length > 0
       ? paymentsList.map((p: any) => {
           const amt = Number(p.amount || 0);
-          totalPaidSum += amt;
-
           const pMethod = String(p.method || 'CASH').toUpperCase();
-          if (pMethod === 'CASH') methodCash += amt;
-          else if (pMethod === 'CHEQUE') methodCheque += amt;
-          else if (pMethod.includes('RETURN') || pMethod.includes('CREDIT')) methodReturn += amt;
-          else methodOther += amt;
+          const chqStatusLabel = pMethod === 'CHEQUE' ? formatChequeStatusLabel(p.chequeStatus) : '';
+          const isReturnedChq = pMethod === 'CHEQUE' && chqStatusLabel === 'RETURNED';
+
+          if (isReturnedChq) {
+            returnedChequesTotal += amt;
+          } else {
+            totalPaidSum += amt;
+            if (pMethod === 'CASH') methodCash += amt;
+            else if (pMethod === 'CHEQUE') methodCheque += amt;
+            else if (pMethod.includes('RETURN') || pMethod.includes('CREDIT')) methodReturn += amt;
+            else methodOther += amt;
+          }
 
           const pDate = p.createdAt ? String(p.createdAt).split('T')[0] : '';
           const parsed = parseChequeMetadata(p);
           const chqNum = parsed.chequeNumber || p.reference;
+          const chqDesc = p.chequeDescription ? String(p.chequeDescription).trim() : '';
+
+          const statusTagHtml = pMethod === 'CHEQUE'
+            ? (isReturnedChq
+                ? ` <span style="border: 1px solid #000000; color: #000000; background: transparent; padding: 0 3px; font-weight: 900; font-size: 9px; white-space: nowrap;">[RETURNED]</span>`
+                : ` <span style="font-weight: 800; font-size: 9px; white-space: nowrap;">[${chqStatusLabel}]</span>`)
+            : '';
 
           return `
           <div style="font-size: 10px; line-height: 1.25; margin-left: 6px; padding: 1.5px 0;">
-            <div class="flex-between">
-              <span>${pDate} &bull; ${pMethod}:</span>
-              <span style="font-weight: 800;">Rs. ${formatReceiptPrice(amt)}</span>
+            <div class="flex-between" style="gap: 4px;">
+              <span>${pDate} &bull; ${pMethod}:${statusTagHtml}</span>
+              <span style="font-weight: 800; white-space: nowrap;${isReturnedChq ? ' text-decoration: line-through;' : ''}">Rs. ${formatReceiptPrice(amt)}</span>
             </div>
             ${chqNum ? `<div style="font-size: 9px; color: #333; margin-left: 8px;">Chq #${chqNum} ${parsed.maturityDate ? '• Due: ' + parsed.maturityDate : ''}</div>` : ''}
+            ${chqDesc ? `<div style="font-size: 9px; font-weight: 800; margin-left: 8px; word-break: break-word;">Note: ${chqDesc}</div>` : ''}
           </div>`;
         }).join('')
       : '<div style="font-size: 9.5px; font-style: italic; color: #555; margin-left: 6px; padding: 1px 0;">(No payments recorded)</div>';
@@ -1172,11 +1202,12 @@ export const generateCustomerPaymentStatement80mmHtml = (
         <img src="/images/logo.jpg" alt="RELIANCE" class="receipt-logo" onerror="this.style.display='none'" />
         <div style="text-align: left;">
           <div style="font-size: 18px; font-weight: 900; letter-spacing: 1.5px; line-height: 1.1;">RELIANCE</div>
-          <div style="font-size: 9.5px; font-weight: 700; letter-spacing: 0.8px;">CLOTHING STORE</div>
+          <div style="font-size: 9.5px; font-weight: 700; letter-spacing: 0.8px;">BRANDED MENS CLOTHING</div>
         </div>
       </div>
       <div style="font-size: 9px; line-height: 1.25; font-weight: 700;">
-        Pothuhera, Kurunegala • 078 323 3760
+        Mawarala Road, Makandura, Matara<br />
+        Hotline: 041-2268739 / 071-1350123
       </div>
       <div style="font-size: 13px; font-weight: 900; margin-top: 4px; padding: 2px 0; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; letter-spacing: 0.5px;">
         CUSTOMER PAYMENT STATEMENT
@@ -1226,19 +1257,20 @@ export const generateCustomerPaymentStatement80mmHtml = (
 
       <!-- Payment Methods Summary -->
       <div style="font-size: 10.5px; padding: 2px 0 2px 6px; border-left: 1.5px solid #000; margin: 3px 0;">
-        <div class="flex-between"><span>&bull; Cash Paid:</span><span>Rs. ${formatReceiptPrice(methodCash)}</span></div>
-        <div class="flex-between"><span>&bull; Cheque Paid:</span><span>Rs. ${formatReceiptPrice(methodCheque)}</span></div>
-        ${methodReturn > 0 ? `<div class="flex-between"><span>&bull; Return Credit:</span><span>Rs. ${formatReceiptPrice(methodReturn)}</span></div>` : ''}
-        ${methodOther > 0 ? `<div class="flex-between"><span>&bull; Other / Card:</span><span>Rs. ${formatReceiptPrice(methodOther)}</span></div>` : ''}
+        <div class="flex-between"><span>&bull; Cash Paid:</span><span style="white-space: nowrap;">Rs. ${formatReceiptPrice(methodCash)}</span></div>
+        <div class="flex-between"><span>&bull; Cheque Paid (Valid):</span><span style="white-space: nowrap;">Rs. ${formatReceiptPrice(methodCheque)}</span></div>
+        ${returnedChequesTotal > 0 ? `<div class="flex-between" style="font-weight: 900; gap: 4px;"><span style="white-space: nowrap;">&bull; Returned Cheques:</span><span style="white-space: nowrap;">Rs. ${formatReceiptPrice(returnedChequesTotal)}</span></div>` : ''}
+        ${methodReturn > 0 ? `<div class="flex-between"><span>&bull; Return Credit:</span><span style="white-space: nowrap;">Rs. ${formatReceiptPrice(methodReturn)}</span></div>` : ''}
+        ${methodOther > 0 ? `<div class="flex-between"><span>&bull; Other / Card:</span><span style="white-space: nowrap;">Rs. ${formatReceiptPrice(methodOther)}</span></div>` : ''}
       </div>
 
-      <div class="flex-between" style="font-size: 13px; font-weight: 900; border-top: 1.5px solid #000; padding-top: 3px; margin-top: 3px;">
-        <span>TOTAL RECORDED PAYMENTS:</span>
+      <div class="flex-between" style="font-size: 12px; font-weight: 900; border-top: 1.5px solid #000; padding-top: 3px; margin-top: 3px; gap: 4px;">
+        <span style="white-space: nowrap;">TOTAL VALID PAYMENTS:</span>
         <span style="text-align: right; white-space: nowrap;">Rs. ${formatReceiptPrice(totalPaidSum)}</span>
       </div>
 
-      <div class="flex-between" style="font-size: 14px; font-weight: 900; border-top: 2px solid #000; border-bottom: 2.5px double #000; padding: 4px 0; margin-top: 4px;">
-        <span>CURRENT OUTSTANDING DUE:</span>
+      <div class="flex-between" style="font-size: 12.5px; font-weight: 900; border-top: 2px solid #000; border-bottom: 2.5px double #000; padding: 4px 0; margin-top: 4px; gap: 4px;">
+        <span style="white-space: nowrap;">CURRENT OUTSTANDING DUE:</span>
         <span style="text-align: right; white-space: nowrap;">Rs. ${formatReceiptPrice(currentOutstanding)}</span>
       </div>
     </div>
@@ -1251,7 +1283,7 @@ export const generateCustomerPaymentStatement80mmHtml = (
       </div>
       <div style="text-align: center; width: 45%;">
         <div style="border-top: 1.5px dashed #000; width: 100%; margin-bottom: 3px;"></div>
-        <span style="font-size: 9px; font-weight: 800; text-transform: uppercase;">Authorized Sign</span>
+        <span style="font-size: 9px; font-weight: 800; text-transform: uppercase;">Rep Sign</span>
       </div>
     </div>
 

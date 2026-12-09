@@ -6,7 +6,7 @@ import {
   formatReceiptDiscount,
   formatThermalReceiptDateTime,
 } from '../../utils/thermalReceipt';
-import { parseChequeMetadata } from '../../utils/chequeParser';
+import { parseChequeMetadata, formatChequeStatusLabel } from '../../utils/chequeParser';
 
 export interface ThermalReceipt80mmProps {
   order: ThermalOrder | null | undefined;
@@ -127,6 +127,7 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
     bankName?: string;
     chequeDate?: string;
     chequeStatus?: string;
+    chequeDescription?: string;
     fullChequeAmount?: number;
     residualNotes?: string;
   }
@@ -146,6 +147,7 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
           bankName: parsed.bankAndTown || p.bankName || undefined,
           chequeDate: parsed.maturityDate || (p.chequeDate ? String(p.chequeDate).split('T')[0] : undefined),
           chequeStatus: parsed.chequeStatus || p.chequeStatus || undefined,
+          chequeDescription: p.chequeDescription ? String(p.chequeDescription).trim() : undefined,
           fullChequeAmount: parsed.fullChequeAmount || p.fullChequeAmount || undefined,
           residualNotes: parsed.residualNotes || undefined,
         });
@@ -591,10 +593,21 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
                           <span style={{ fontWeight: 800, textAlign: 'right', whiteSpace: 'nowrap' }}>{chqDate}</span>
                         </div>
                       )}
-                      {p.chequeStatus && (
+                      {p.chequeStatus && (() => {
+                        const statusLabel = formatChequeStatusLabel(p.chequeStatus);
+                        return (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
+                            <span>&bull; Status:</span>
+                            <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>
+                              {statusLabel === 'RETURNED' ? '[RETURNED]' : statusLabel}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                      {p.chequeDescription && (
                         <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
-                          <span>&bull; Status:</span>
-                          <span style={{ fontWeight: 800, textTransform: 'uppercase', textAlign: 'right' }}>{p.chequeStatus}</span>
+                          <span style={{ maxWidth: '40%' }}>&bull; Note:</span>
+                          <span style={{ fontWeight: 800, textAlign: 'right', maxWidth: '60%', wordBreak: 'break-word' }}>{p.chequeDescription}</span>
                         </div>
                       )}
                       {p.fullChequeAmount && p.fullChequeAmount > p.amount && (
@@ -756,12 +769,36 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
               </span>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #000000', paddingTop: '2px', marginTop: '2px' }}>
-              <span>Total Paid:</span>
-              <span style={{ fontWeight: 900, whiteSpace: 'nowrap' }}>
-                Rs. {formatReceiptPrice(itemizedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0) || paidAmount)}
-              </span>
-            </div>
+            {(() => {
+              const returnedChequeTotal = itemizedPayments
+                .filter((p) => p.method === 'CHEQUE' && formatChequeStatusLabel(p.chequeStatus) === 'RETURNED')
+                .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+              const validPaidTotal =
+                itemizedPayments.length > 0
+                  ? itemizedPayments
+                      .filter((p) => !(p.method === 'CHEQUE' && formatChequeStatusLabel(p.chequeStatus) === 'RETURNED'))
+                      .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+                  : paidAmount;
+
+              return (
+                <>
+                  {returnedChequeTotal > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #000000', paddingTop: '2px', marginTop: '2px' }}>
+                      <span>Returned Cheque(s):</span>
+                      <span style={{ fontWeight: 900, whiteSpace: 'nowrap' }}>
+                        -Rs. {formatReceiptPrice(returnedChequeTotal)}
+                      </span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: returnedChequeTotal > 0 ? 'none' : '1px dashed #000000', paddingTop: '2px', marginTop: '2px' }}>
+                    <span>Total Paid:</span>
+                    <span style={{ fontWeight: 900, whiteSpace: 'nowrap' }}>
+                      Rs. {formatReceiptPrice(validPaidTotal)}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
 
             <div
               style={{
@@ -835,10 +872,30 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
                               <span style={{ fontWeight: 900, textAlign: 'right', whiteSpace: 'nowrap' }}>{p.chequeDate}</span>
                             </div>
                           )}
-                          {p.chequeStatus && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
-                              <span>Status:</span>
-                              <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>{p.chequeStatus}</span>
+                          {p.chequeStatus && (() => {
+                            const statusLabel = formatChequeStatusLabel(p.chequeStatus);
+                            const isReturned = statusLabel === 'RETURNED';
+                            return (
+                              <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
+                                <span>Status:</span>
+                                <span
+                                  style={{
+                                    fontWeight: 900,
+                                    textTransform: 'uppercase',
+                                    textAlign: 'right',
+                                    ...(isReturned
+                                      ? { border: '1px solid #000000', padding: '0 3px', color: '#000000', backgroundColor: 'transparent' }
+                                      : {}),
+                                  }}
+                                >
+                                  {isReturned ? '[RETURNED]' : statusLabel}
+                                </span>
+                              </div>
+                            );
+                          })()}
+                          {p.chequeDescription && (
+                            <div style={{ fontSize: '9.5px', fontWeight: 800, marginTop: '1.5px', wordBreak: 'break-word', width: '100%', boxSizing: 'border-box' }}>
+                              Note / Reason: {p.chequeDescription}
                             </div>
                           )}
                           {p.fullChequeAmount && p.fullChequeAmount > p.amount && (

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { parseChequeMetadata } from '../../utils/chequeParser';
+import { parseChequeMetadata, formatChequeStatusLabel } from '../../utils/chequeParser';
 
 export interface PaymentReceiptData {
   id?: number | string;
@@ -14,6 +14,7 @@ export interface PaymentReceiptData {
   bankName?: string | null;
   chequeDate?: string | null;
   chequeStatus?: string | null;
+  chequeDescription?: string | null;
   createdAt?: string | Date;
   receiptDate?: string | Date;
   date?: string | Date;
@@ -119,7 +120,18 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
   // Multi-Payment Consolidated Mode
   if (isMultiPayment) {
     const paymentList = payments!;
-    const totalPaidNum = paymentList.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const isReturnedPayment = (p: any) => {
+      const m = String(p.method || p.paymentMethod || '').toUpperCase();
+      if (m !== 'CHEQUE') return false;
+      const st = parseChequeMetadata(p).chequeStatus || p.chequeStatus;
+      return formatChequeStatusLabel(st) === 'RETURNED';
+    };
+    const returnedTotalNum = paymentList
+      .filter(isReturnedPayment)
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const totalPaidNum = paymentList
+      .filter((p) => !isReturnedPayment(p))
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     const formattedTotalPaid = `Rs. ${totalPaidNum.toLocaleString('en-LK', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -300,6 +312,8 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
             const chqBnk = parsed.bankAndTown || p.bankName || '';
             const chqMaturity = parsed.maturityDate || (p.chequeDate ? String(p.chequeDate).split('T')[0] : '');
             const chqStatus = parsed.chequeStatus || p.chequeStatus || '';
+            const chqStatusLabel = chqStatus ? formatChequeStatusLabel(chqStatus) : '';
+            const chqDesc = p.chequeDescription ? String(p.chequeDescription).trim() : '';
             const fullChqAmt = parsed.fullChequeAmount || p.fullChequeAmount;
             const residualNotes = parsed.residualNotes || (!chqNum && !chqBnk ? (p.reference || p.notes) : '');
 
@@ -357,10 +371,18 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
                         <span style={{ fontWeight: 900, textAlign: 'right', whiteSpace: 'nowrap' }}>{chqMaturity}</span>
                       </div>
                     )}
-                    {chqStatus && (
+                    {chqStatusLabel && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
                         <span>Status:</span>
-                        <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>{chqStatus}</span>
+                        <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>
+                          {chqStatusLabel === 'RETURNED' ? '[RETURNED]' : chqStatusLabel}
+                        </span>
+                      </div>
+                    )}
+                    {chqDesc && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box', marginTop: '1px' }}>
+                        <span style={{ maxWidth: '35%' }}>Note:</span>
+                        <span style={{ fontWeight: 800, textAlign: 'right', maxWidth: '65%', wordBreak: 'break-word' }}>{chqDesc}</span>
                       </div>
                     )}
 
@@ -425,6 +447,19 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
               <span style={{ fontWeight: 900, whiteSpace: 'nowrap', textAlign: 'right' }}>
                 Rs.{' '}
                 {Number(effectiveInvoiceTotal).toLocaleString('en-LK', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+            </div>
+          )}
+
+          {returnedTotalNum > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box', marginBottom: '2px', fontWeight: 900 }}>
+              <span>Returned Cheque(s):</span>
+              <span style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                -Rs.{' '}
+                {returnedTotalNum.toLocaleString('en-LK', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
@@ -545,7 +580,7 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
           <div style={{ textAlign: 'center', width: '45%' }}>
             <div style={{ borderTop: '1.5px dashed #000000', width: '100%', marginBottom: '4px' }} />
             <span style={{ fontSize: '9.5px', fontWeight: 800, textTransform: 'uppercase', color: '#000000' }}>
-              Rep / Authorized Sign
+              Rep Sign
             </span>
           </div>
         </div>
@@ -592,6 +627,14 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
   const chqBank = singleParsed.bankAndTown || receipt?.bankName || '';
   const chqMaturity = singleParsed.maturityDate || (receipt?.chequeDate ? String(receipt.chequeDate).split('T')[0] : '');
   const chqStatus = singleParsed.chequeStatus || receipt?.chequeStatus || '';
+  const singleChqStatusLabel = chqStatus ? formatChequeStatusLabel(chqStatus) : '';
+  const isSingleReturnedCheque = isCheque && singleChqStatusLabel === 'RETURNED';
+  const singleChqDesc = receipt?.chequeDescription ? String(receipt.chequeDescription).trim() : '';
+  const singleEffectivePaid = isSingleReturnedCheque ? 0 : amountNum;
+  const formattedEffectiveAmount = `Rs. ${singleEffectivePaid.toLocaleString('en-LK', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
   const singleFullChqAmt = singleParsed.fullChequeAmount || receipt?.fullChequeAmount;
   const singleResidualNotes = singleParsed.residualNotes || (!chqNumber && !chqBank ? (receipt?.reference || receipt?.notes) : '');
 
@@ -722,10 +765,18 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
                 <span style={{ fontWeight: 900, textAlign: 'right', whiteSpace: 'nowrap' }}>{chqMaturity}</span>
               </div>
             )}
-            {chqStatus && (
+            {singleChqStatusLabel && (
               <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box' }}>
                 <span>Status:</span>
-                <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>{chqStatus}</span>
+                <span style={{ fontWeight: 900, textTransform: 'uppercase', textAlign: 'right' }}>
+                  {singleChqStatusLabel === 'RETURNED' ? '[RETURNED]' : singleChqStatusLabel}
+                </span>
+              </div>
+            )}
+            {singleChqDesc && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box', marginTop: '1px' }}>
+                <span style={{ maxWidth: '35%' }}>Note:</span>
+                <span style={{ fontWeight: 800, textAlign: 'right', maxWidth: '65%', wordBreak: 'break-word' }}>{singleChqDesc}</span>
               </div>
             )}
 
@@ -774,13 +825,22 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
           </div>
         )}
 
+        {isSingleReturnedCheque && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', boxSizing: 'border-box', marginBottom: '2px', fontWeight: 900 }}>
+            <span>Returned Cheque(s):</span>
+            <span style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+              -Rs. {amountNum.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        )}
+
         {/* Big Highlighted Amount Received */}
         <div style={{ textAlign: 'center', padding: '5px 0', borderTop: '1.5px solid #000000', borderBottom: '1.5px solid #000000', margin: '3px 0', width: '100%', boxSizing: 'border-box' }}>
           <div style={{ fontSize: '11px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.8px', color: '#000000' }}>
             TOTAL PAID
           </div>
           <div style={{ fontSize: '20px', fontWeight: 900, letterSpacing: '0.5px', marginTop: '1px', color: '#000000' }}>
-            {formattedAmount}
+            {formattedEffectiveAmount}
           </div>
         </div>
 
@@ -847,7 +907,7 @@ export const PrintPaymentReceipt: React.FC<PrintPaymentReceiptProps> = ({
         <div style={{ textAlign: 'center', width: '45%' }}>
           <div style={{ borderTop: '1.5px dashed #000000', width: '100%', marginBottom: '4px' }} />
           <span style={{ fontSize: '9.5px', fontWeight: 800, textTransform: 'uppercase', color: '#000000' }}>
-            Rep / Authorized Sign
+            Rep Sign
           </span>
         </div>
       </div>

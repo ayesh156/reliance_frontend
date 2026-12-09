@@ -152,7 +152,7 @@ interface InvoiceChequeInfo {
   chequeDate?: string;
   amount?: number;
   status: 'PENDING' | 'CLEARED' | 'BOUNCED' | string;
-  statusLabel: 'PENDING' | 'REALIZED' | 'BOUNCED';
+  statusLabel: 'PENDING' | 'REALIZED' | 'RETURNED';
 }
 
 /**
@@ -203,7 +203,7 @@ function getInvoiceChequeList(inv: InvoiceRecord): InvoiceChequeInfo[] {
           chequeDate: p.chequeDate ? String(p.chequeDate).split('T')[0] : (p.createdAt ? String(p.createdAt).split('T')[0] : undefined),
           amount: p.amount,
           status: st,
-          statusLabel: st === 'CLEARED' ? 'REALIZED' : (st === 'BOUNCED' ? 'BOUNCED' : 'PENDING'),
+          statusLabel: st === 'CLEARED' ? 'REALIZED' : (st === 'BOUNCED' ? 'RETURNED' : 'PENDING'),
         });
       }
     });
@@ -219,7 +219,7 @@ function getInvoiceChequeList(inv: InvoiceRecord): InvoiceChequeInfo[] {
         chequeDate: c.chequeDate ? String(c.chequeDate).split('T')[0] : undefined,
         amount: Number(c.amount) || 0,
         status: st,
-        statusLabel: (st === 'CLEARED' || st === 'REALIZED') ? 'REALIZED' : (st === 'BOUNCED' ? 'BOUNCED' : 'PENDING'),
+        statusLabel: (st === 'CLEARED' || st === 'REALIZED') ? 'REALIZED' : (st === 'BOUNCED' ? 'RETURNED' : 'PENDING'),
       });
     });
   }
@@ -235,7 +235,7 @@ function getInvoiceChequeList(inv: InvoiceRecord): InvoiceChequeInfo[] {
           chequeDate: s.date ? String(s.date).split('T')[0] : undefined,
           amount: Number(s.amount) || 0,
           status: st,
-          statusLabel: (st === 'CLEARED' || st === 'REALIZED') ? 'REALIZED' : (st === 'BOUNCED' ? 'BOUNCED' : 'PENDING'),
+          statusLabel: (st === 'CLEARED' || st === 'REALIZED') ? 'REALIZED' : (st === 'BOUNCED' ? 'RETURNED' : 'PENDING'),
         });
       }
     });

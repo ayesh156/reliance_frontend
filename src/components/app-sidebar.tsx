@@ -19,6 +19,7 @@ import {
   Sparkles,
   ChevronDown,
   ReceiptText,
+  Landmark,
 } from "lucide-react"
 import { useAuth } from "../contexts/AuthContext"
 
@@ -56,6 +57,7 @@ const mainNavItems: NavItem[] = [
   { label: "Stock Purchases", path: "/system/buy-raw-materials", icon: ShoppingCart, permission: "materials" },
   { label: "Suppliers (Shops)", path: "/system/raw-material-shops", icon: Building2, permission: "materials" },
   { label: "Raw Materials", path: "/system/raw-material-items", icon: Boxes, permission: "materials" },
+  { label: "Cheques", path: "/system/cheques", icon: Landmark, roles: ["SUPER_ADMIN", "ADMIN", "STAFF", "CASHIER", "REP"] },
 ];
 
 const productionSubItems: ProductionSubItem[] = [
@@ -94,7 +96,8 @@ export function AppSidebar() {
   const [productionOpen, setProductionOpen] = useState(true)
 
   const filterItem = (item: { permission?: string; roles?: string[] }) => {
-    if (userRole === "ADMIN") return true
+    const normalizedRole = String(userRole || "").toUpperCase()
+    if (normalizedRole === "ADMIN" || normalizedRole === "SUPER_ADMIN") return true
 
     if (item.roles && item.roles.length === 1 && item.roles[0] === "ADMIN" && userRole !== "ADMIN") {
       return false

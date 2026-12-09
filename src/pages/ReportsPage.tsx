@@ -131,7 +131,7 @@ const MODULE_TABS: TabItem[] = [
   { key: 'sales', label: 'Sales & Invoices', icon: Receipt, description: 'Revenue, payment splits, discounts, and customer credit accumulation' },
   { key: 'monthly_invoices', label: 'Monthly Invoices', icon: Calendar, description: 'Month-wise invoice report filterable by Month, Year, Town, Customer, and Sales Rep' },
   { key: 'expenses', label: 'Expenses & Operational Outflows', icon: ReceiptText, description: 'Period operational expenses, overheads, category breakdowns, and outflow ledger' },
-  { key: 'cheques', label: 'Cheque Ledger & Forecast', icon: FileText, description: 'Received & realized cheques, upcoming maturities, realization alerts, and bounce rates' },
+  { key: 'cheques', label: 'Cheque Ledger', icon: FileText, description: 'Received & realized cheques, upcoming maturities, realization alerts, and bounce rates' },
   { key: 'returns', label: 'Returns & Restock', icon: RotateCcw, description: 'Restocked quantities, refund reasons, cash vs credit adjustments' },
   { key: 'inventory', label: 'Inventory & Valuation', icon: Boxes, description: 'Warehouse stock levels, cost vs retail valuation, low-stock warnings' },
   { key: 'products', label: 'Products & SKUs', icon: ShoppingBag, description: 'Fast/slow moving garment SKUs and category sales distribution' },
@@ -1302,13 +1302,14 @@ export const ReportsPage: React.FC = () => {
       return;
     }
 
-    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Invoice', 'Customer', 'Phone', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
+    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Invoice', 'Customer', 'Phone', 'Description', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
     let sumAmount = 0;
 
     const rows = items.map((r: any) => {
       const rawStatus = String(r.statusLabel || r.status || '').toUpperCase();
       const isRealized = rawStatus === 'REALIZED' || rawStatus === 'CLEARED' || rawStatus === 'COMPLETE';
-      const statusDisplay = isRealized ? 'COMPLETE' : (r.statusLabel || r.status || '');
+      const isReturned = rawStatus === 'BOUNCED' || rawStatus === 'RETURNED';
+      const statusDisplay = isRealized ? 'COMPLETE' : isReturned ? 'RETURNED' : (r.statusLabel || r.status || '');
       const rawAlert = String(r.maturityAlert ?? r.alert ?? '').trim();
       const alertDisplay = isRealized || rawAlert === 'N/A' ? '' : rawAlert;
       const amt = Number(r.amount || 0);
@@ -1321,6 +1322,7 @@ export const ReportsPage: React.FC = () => {
         String(r.invoiceNumber || ''),
         String(r.customerName || ''),
         String(r.customerPhone || ''),
+        String(r.chequeDescription || r.description || ''),
         amt,
         String(statusDisplay),
         String(alertDisplay),
@@ -1334,20 +1336,22 @@ export const ReportsPage: React.FC = () => {
       '',
       '',
       '',
+      '',
       sumAmount,
       '',
       '',
     ];
 
+    const tabSlug = activeChequeTab === 'BOUNCED' ? 'returned' : activeChequeTab.toLowerCase();
     exportToXlsx({
-      filename: `cheque-ledger-${activeChequeTab.toLowerCase()}-${formatLocalYMD(new Date())}.xlsx`,
-      sheetName: `Cheques - ${activeChequeTab}`,
+      filename: `cheque-ledger-${tabSlug}-${formatLocalYMD(new Date())}.xlsx`,
+      sheetName: `Cheques - ${activeChequeTab === 'BOUNCED' ? 'RETURNED' : activeChequeTab}`,
       headers,
       rows,
       footerRow,
-      textColumns: [0, 1, 2, 3, 4, 5, 7, 8],
-      currencyColumns: [6],
-      minColWidths: [18, 22, 16, 16, 24, 16, 18, 14, 20],
+      textColumns: [0, 1, 2, 3, 4, 5, 6, 8, 9],
+      currencyColumns: [7],
+      minColWidths: [18, 22, 16, 16, 24, 16, 26, 18, 14, 20],
     });
     toast.success('Cheque ledger exported to Excel successfully!');
   };
@@ -1956,7 +1960,7 @@ export const ReportsPage: React.FC = () => {
       return [
         { name: 'Pending', value: summary.totalPendingAmount || 0, count: summary.pendingCount || 0 },
         { name: 'Realized', value: summary.totalRealizedAmount || 0, count: summary.realizedCount || 0 },
-        { name: 'Bounced', value: summary.totalBouncedAmount || 0, count: summary.bounceCount || 0 },
+        { name: 'Returned', value: summary.totalBouncedAmount || 0, count: summary.bounceCount || 0 },
       ];
     }
 
@@ -2857,7 +2861,7 @@ export const ReportsPage: React.FC = () => {
 
               return (
                 <>
-                  {/* 1. TOTAL SALES KPI CARD (All Cash, Cheque, Credit & Card Invoices) */}
+                  {/* 1. NET SALES KPI CARD (Gross Sales - Discounts - Sales Returns) */}
                   <div
                     onClick={() => handleOpenAudit('netSales')}
                     className={`p-3.5 sm:p-4 rounded-2xl border cursor-pointer hover:border-emerald-500/50 hover:shadow-md transition-all group/kpi select-none ${
@@ -2868,7 +2872,7 @@ export const ReportsPage: React.FC = () => {
                     title="Click to open Financial Profit Audit"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Sales</p>
+                      <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
                       <span className="text-[10px] text-emerald-600 dark:text-emerald-400 opacity-0 group-hover/kpi:opacity-100 font-bold transition-opacity">
                         Audit ↗
                       </span>
@@ -2877,7 +2881,7 @@ export const ReportsPage: React.FC = () => {
                       {formatRs(totalSalesVal)}
                     </p>
                     <p className="text-[11px] text-slate-400 mt-1">
-                      {summary.orderCount || 0} Orders • Discounts: {formatRs(summary.totalDiscount)}
+                      Gross {formatRs(summary.grossSales ?? summary.grossRevenue ?? 0)} • Returns -{formatRs(summary.totalReturns || 0)}
                     </p>
                   </div>
 
@@ -2980,7 +2984,7 @@ export const ReportsPage: React.FC = () => {
                     <p className="text-base font-bold mt-0.5 text-rose-600 dark:text-rose-400 font-mono tabular-nums">
                       {formatRs(summary.totalDue || 0)}
                     </p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">Net Sales - Total Paid</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">Open Unpaid Invoice Balances</p>
                   </div>
                 </>
               );
@@ -3376,9 +3380,9 @@ export const ReportsPage: React.FC = () => {
                   <p className="text-[11px] text-slate-400 mt-1">{summary.realizedCount || 0} Cleared Inflow Cheques</p>
                 </div>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Bounced / Returned</p>
+                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returned</p>
                   <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400">{summary.bounceCount || 0} Cheques</p>
-                  <p className="text-[11px] text-rose-500 mt-1">{formatRs(summary.totalBouncedAmount)} Bounced Value</p>
+                  <p className="text-[11px] text-rose-500 mt-1">{formatRs(summary.totalBouncedAmount)} Returned Value</p>
                 </div>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Overdue Maturities</p>
@@ -3570,8 +3574,8 @@ export const ReportsPage: React.FC = () => {
                         : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-800'
                     }`}
                   >
-                    <span className="hidden sm:inline">Bounced / Returned</span>
-                    <span className="sm:hidden">Bounced</span>
+                    <span className="hidden sm:inline">Returned</span>
+                    <span className="sm:hidden">Returned</span>
                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeChequeTab === 'BOUNCED' ? 'bg-rose-700 text-white' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                     }`}>
@@ -3750,12 +3754,12 @@ export const ReportsPage: React.FC = () => {
                               className={`text-[10px] px-1.5 py-0 font-semibold ${
                                 st === 'REALIZED' || st === 'CLEARED'
                                   ? 'border-emerald-500 text-emerald-600 bg-emerald-500/10'
-                                  : st === 'BOUNCED'
+                                  : st === 'BOUNCED' || st === 'RETURNED'
                                   ? 'border-rose-500 text-rose-600 bg-rose-500/10'
                                   : 'border-amber-500 text-amber-600 bg-amber-500/10'
                               }`}
                             >
-                              {st}
+                              {st === 'BOUNCED' ? 'RETURNED' : st}
                             </Badge>
                             {row.maturityAlert && (
                               <span
@@ -3793,6 +3797,11 @@ export const ReportsPage: React.FC = () => {
                               {formatRs(row.amount)}
                             </span>
                           </div>
+                        </div>
+
+                        <div className="pt-1.5 border-t border-slate-100 dark:border-zinc-800/70 text-[11px] text-slate-600 dark:text-zinc-300 break-words">
+                          <span className="font-semibold text-slate-400 dark:text-zinc-500 uppercase text-[10px] mr-1.5">Description:</span>
+                          {row.chequeDescription || row.description || '—'}
                         </div>
                       </div>
                     );
@@ -4243,6 +4252,7 @@ export const ReportsPage: React.FC = () => {
                         <th className="py-2.5 px-3 font-semibold min-w-[160px]">Customer</th>
                         <th className="py-2.5 px-3 font-semibold text-right w-32 min-w-[110px]">Amount</th>
                         <th className="py-2.5 px-3 font-semibold text-center w-28 min-w-[90px]">Status</th>
+                        <th className="py-2.5 px-3 font-semibold min-w-[160px] max-w-[220px]">Description</th>
                         <th className="py-2.5 px-3 font-semibold text-center w-28 min-w-[100px]">Maturity Alert</th>
                       </>
                     )}
@@ -4768,15 +4778,20 @@ export const ReportsPage: React.FC = () => {
                                   className={`text-[10px] font-bold uppercase ${
                                     (row.statusLabel || row.status) === 'REALIZED' || (row.statusLabel || row.status) === 'CLEARED' || (row.statusLabel || row.status) === 'COMPLETE'
                                       ? 'text-emerald-600 border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20'
-                                      : (row.statusLabel || row.status) === 'BOUNCED'
+                                      : (row.statusLabel || row.status) === 'BOUNCED' || (row.statusLabel || row.status) === 'RETURNED'
                                       ? 'text-rose-600 border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/20'
                                       : 'text-amber-600 border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20'
                                   }`}
                                 >
                                   {(row.statusLabel || row.status) === 'REALIZED' || (row.statusLabel || row.status) === 'CLEARED' || (row.statusLabel || row.status) === 'COMPLETE'
                                     ? 'COMPLETE'
+                                    : (row.statusLabel || row.status) === 'BOUNCED' || (row.statusLabel || row.status) === 'RETURNED'
+                                    ? 'RETURNED'
                                     : (row.statusLabel || row.status || 'PENDING')}
                                 </Badge>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600 dark:text-zinc-300 max-w-[220px] break-words whitespace-normal">
+                                {row.chequeDescription || row.description || '—'}
                               </td>
                               <td className="py-2.5 px-3 text-center whitespace-nowrap">
                                 {row.maturityAlert &&
@@ -5056,31 +5071,33 @@ export const ReportsPage: React.FC = () => {
             )}
           </div>
 
-          {/* Separate Sales Returns & Credit Notes Table (Never mixed with Sales Invoices) */}
+          {/* Separate Sales Returns & Credit Notes (Deductions) Table — Desktop & Mobile */}
           {activeModule === 'sales' && Array.isArray(reportData?.returnItems) && reportData.returnItems.length > 0 && (
             <div className={`mt-4 rounded-2xl border overflow-hidden ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-              <div className={`px-4 py-3 border-b flex items-center justify-between ${dark ? 'border-zinc-800 bg-amber-950/20' : 'border-amber-200/80 bg-amber-50/60'}`}>
-                <div className="flex items-center gap-2">
-                  <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
-                    Sales Returns & Credit Notes ({reportData.returnItems.length})
+              <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${dark ? 'border-zinc-800 bg-amber-950/20' : 'border-amber-200/80 bg-amber-50/60'}`}>
+                <div className="flex items-center gap-2 min-w-0">
+                  <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-zinc-100 truncate">
+                    Sales Returns &amp; Credit Notes (Deductions) ({reportData.returnItems.length})
                   </h4>
                 </div>
-                <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400">
-                  Total Deducted: -{formatRs(summary.totalReturns || 0)}
+                <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                  Total: -{formatRs(summary.totalReturns || 0)}
                 </span>
               </div>
-              <div className="overflow-x-auto">
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead>
                     <tr className={`border-b ${dark ? 'bg-zinc-950/80 border-zinc-800 text-zinc-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-                      <th className="py-2.5 px-3 font-semibold">Return Inv #</th>
-                      <th className="py-2.5 px-3 font-semibold">Date</th>
-                      <th className="py-2.5 px-3 font-semibold">Customer</th>
-                      <th className="py-2.5 px-3 font-semibold">Rep / Role</th>
-                      <th className="py-2.5 px-3 font-semibold">Type</th>
-                      <th className="py-2.5 px-3 font-semibold">Reason</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Return Amount</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Inv #</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Date</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Customer</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Processed By</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Type</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider">Notes</th>
+                      <th className="py-2.5 px-3 font-semibold uppercase tracking-wider text-right">Amount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
@@ -5115,7 +5132,60 @@ export const ReportsPage: React.FC = () => {
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className={`border-t-2 font-bold ${dark ? 'bg-zinc-950/70 border-zinc-700 text-zinc-100' : 'bg-amber-50/40 border-amber-200 text-slate-900'}`}>
+                      <td colSpan={6} className="py-2.5 px-3 text-right uppercase tracking-wider text-[11px]">
+                        TOTAL ({reportData.returnItems.length} Deductions)
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        -{formatRs(summary.totalReturns || 0)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
+              </div>
+
+              {/* Mobile Return Deduction Cards */}
+              <div className="block md:hidden divide-y divide-slate-100 dark:divide-zinc-800/60">
+                {reportData.returnItems.map((ret: any) => (
+                  <div key={ret.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400">
+                          {ret.invoiceNumber}
+                        </span>
+                        <span className="mx-1.5 text-slate-300 dark:text-zinc-700">•</span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                          {ret.dateYmd || formatLocalYMD(ret.createdAt)}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        -{formatRs(ret.returnAmount || 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-800 dark:text-zinc-200 truncate">
+                        {ret.customerName}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] shrink-0 border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300">
+                        {ret.type === 'RETURN_BILL' ? 'Return Bill' : 'Item Return'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span className="truncate">{ret.reason || 'Customer Return'}</span>
+                      <span className="shrink-0">
+                        {ret.salesRep || '-'}{' '}
+                        <span className={`px-1 py-0.5 rounded text-[9px] font-bold uppercase border ${getRoleBadgeStyle(ret.userRole)}`}>
+                          {ret.userRole || 'SYSTEM'}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                <div className={`px-3.5 py-2.5 flex items-center justify-between text-xs font-bold ${dark ? 'bg-zinc-950/70 text-zinc-100' : 'bg-amber-50/50 text-slate-900'}`}>
+                  <span className="uppercase tracking-wider text-[11px]">TOTAL ({reportData.returnItems.length} Deductions)</span>
+                  <span className="font-mono text-amber-700 dark:text-amber-400">-{formatRs(summary.totalReturns || 0)}</span>
+                </div>
               </div>
             </div>
           )}
@@ -5128,7 +5198,7 @@ export const ReportsPage: React.FC = () => {
         onClose={() => setAuditModalOpen(false)}
         activeMetric={auditFocusMetric}
         data={{
-          grossRevenue: summary.grossRevenue || 0,
+          grossRevenue: summary.grossSales ?? summary.grossRevenue ?? 0,
           totalDiscount: summary.totalDiscount || 0,
           totalReturns: summary.totalReturns || 0,
           netSales: summary.netSales || 0,

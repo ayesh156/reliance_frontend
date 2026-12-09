@@ -941,7 +941,7 @@ const InvoiceDetailModalContent: React.FC<InvoiceDetailModalProps & { invoice: I
                 <span>Cancel &amp; Replace Cheque #{replaceTargetCheque.chequeNumber}</span>
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500 dark:text-zinc-400">
-                Marks current cheque as cancelled/bounced and synchronizes invoice balances.
+                Marks current cheque as cancelled/returned and synchronizes invoice balances.
               </DialogDescription>
             </DialogHeader>
 

@@ -90,6 +90,7 @@ export interface PaymentHistoryItem {
   bankName?: string | null;
   chequeDate?: string | null;
   chequeStatus?: 'PENDING' | 'CLEARED' | 'BOUNCED' | null;
+  chequeDescription?: string | null;
   createdAt: string;
 }
 
@@ -141,7 +142,8 @@ interface CustomerChequeItem {
   bankName: string;
   chequeDate: string;
   status: 'PENDING' | 'CLEARED' | 'BOUNCED' | string;
-  statusLabel: 'PENDING' | 'REALIZED' | 'BOUNCED';
+  statusLabel: 'PENDING' | 'REALIZED' | 'RETURNED';
+  chequeDescription?: string | null;
   maturityAlert: 'OVERDUE' | 'DUE_THIS_WEEK' | 'UPCOMING';
   daysToMaturity: number;
   createdAt: string;
@@ -206,7 +208,7 @@ const PAYMENT_METHOD_OPTIONS: SearchableSelectOption[] = [
 const CLEARING_STATUS_OPTIONS: SearchableSelectOption[] = [
   { value: 'PENDING', label: 'PENDING' },
   { value: 'CLEARED', label: 'REALIZED / CLEARED' },
-  { value: 'BOUNCED', label: 'BOUNCED' },
+  { value: 'BOUNCED', label: 'RETURNED' },
 ];
 
 /**
@@ -1056,7 +1058,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       toast.success(
         issueReplacement
           ? `Cheque cancelled and replacement #${replacementChequeNumber} issued!`
-          : `Cheque marked bounced/cancelled. Invoice balance updated.`
+          : `Cheque marked returned/cancelled. Invoice balance updated.`
       );
 
       setReplaceTargetCheque(null);
@@ -1137,7 +1139,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
               bankName: bName,
               chequeDate: cDateStr,
               status,
-              statusLabel: isRealized ? 'REALIZED' : isBounced ? 'BOUNCED' : 'PENDING',
+              statusLabel: isRealized ? 'REALIZED' : isBounced ? 'RETURNED' : 'PENDING',
+              chequeDescription: p.chequeDescription || null,
               maturityAlert: alert,
               daysToMaturity: diffDays,
               createdAt: p.createdAt || inv.createdAt,
@@ -1167,7 +1170,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
               bankName: c.bankName || '-',
               chequeDate: cDateStr,
               status: c.status || 'PENDING',
-              statusLabel: (c.status === 'CLEARED' || c.status === 'REALIZED') ? 'REALIZED' : (c.status === 'BOUNCED' ? 'BOUNCED' : 'PENDING'),
+              statusLabel: (c.status === 'CLEARED' || c.status === 'REALIZED') ? 'REALIZED' : ((c.status === 'BOUNCED' || c.status === 'RETURNED') ? 'RETURNED' : 'PENDING'),
               maturityAlert: alert,
               daysToMaturity: diffDays,
               createdAt: inv.createdAt,
@@ -1194,7 +1197,10 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
           existing.invoiceNumbers.push(chq.invoiceNumber);
         }
         existing.invoiceNumber = existing.invoiceNumbers.join(', ');
-        if (chq.statusLabel === 'PENDING') {
+        if (chq.statusLabel === 'RETURNED') {
+          existing.status = chq.status;
+          existing.statusLabel = 'RETURNED';
+        } else if (chq.statusLabel === 'PENDING' && existing.statusLabel !== 'RETURNED') {
           existing.status = chq.status;
           existing.statusLabel = 'PENDING';
         }
@@ -1255,7 +1261,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
         <DialogContent
-          className="w-full max-w-lg sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col p-0 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl"
+          className="w-full max-w-lg sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-hidden flex flex-col p-0 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl"
         >
           {/* Compressed Top Profile Header & Micro KPI Strip (Maximized Mobile Viewport) */}
           <div className="p-2.5 sm:p-4 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/70 shrink-0 space-y-2">
@@ -1468,8 +1474,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             </div>
           </div>
 
-          {/* Invoices List Container - Global Modal Scroll (No Trapped Inner Overflow) */}
-          <div className="p-2.5 sm:p-4 space-y-2">
+          {/* Invoices List Container - Dedicated Flex Scroll Area (Never collides with Cheques Tray or Footer) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-4 space-y-2">
             {activeFilter === 'RECEIPTS' ? (
               <div className="space-y-3 pb-4">
                 {/* Master Receipts Date Range Filter Bar */}
@@ -1745,7 +1751,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                         chequeNumber: chqNo,
                         bankName: bName,
                         chequeDate: chqDateStr,
-                        statusLabel: st === 'CLEARED' ? 'REALIZED' : st,
+                        statusLabel: st === 'CLEARED' ? 'REALIZED' : st === 'BOUNCED' ? 'RETURNED' : st,
                       });
                     }
                   });
@@ -1757,7 +1763,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                       chequeNumber: c.chequeNumber || '-',
                       bankName: c.bankName || '-',
                       chequeDate: c.chequeDate ? String(c.chequeDate).split('T')[0] : String(inv.createdAt).split('T')[0],
-                      statusLabel: (c.status === 'CLEARED' || c.status === 'REALIZED') ? 'REALIZED' : (c.status || 'PENDING'),
+                      statusLabel: (c.status === 'CLEARED' || c.status === 'REALIZED') ? 'REALIZED' : (c.status === 'BOUNCED' ? 'RETURNED' : (c.status || 'PENDING')),
                     });
                   });
                 }
@@ -1851,7 +1857,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                               className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
                                 cq.statusLabel === 'REALIZED'
                                   ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                                  : cq.statusLabel === 'BOUNCED'
+                                  : cq.statusLabel === 'RETURNED' || cq.statusLabel === 'BOUNCED'
                                   ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30'
                                   : 'bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/30'
                               }`}
@@ -1961,7 +1967,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                             : 'bg-amber-500/20 text-amber-600 border border-amber-500/30'
                                         }`}
                                       >
-                                        {chqStatus === 'CLEARED' ? 'REALIZED' : chqStatus}
+                                        {chqStatus === 'CLEARED' ? 'REALIZED' : chqStatus === 'BOUNCED' ? 'RETURNED' : chqStatus}
                                       </span>
                                     )}
                                   </div>
@@ -2064,20 +2070,20 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             )}
           </div>
 
-          {/* Collapsible Upcoming & Realizable Cheques Sticky Footer Tray */}
+          {/* Collapsible Upcoming & Realizable Cheques Tray (Normal flow shrink-0 above Footer — zero overlap) */}
           {customerCheques.length > 0 && (
-            <div className="shrink-0 z-30 relative border-t border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 transition-all flex flex-col justify-end">
+            <div className="shrink-0 border-t border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 transition-all flex flex-col justify-end">
               {/* Collapsible Cheques Scrollable Tray - Rendered ABOVE the header button so it opens UPWARDS */}
               {isChequesExpanded && (
                 <div
                   data-vaul-no-drag=""
-                  className="w-full max-h-[38vh] sm:max-h-[44vh] overflow-y-auto overscroll-contain p-2.5 space-y-2 border-b border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-zinc-950/95 shadow-xl"
+                  className="w-full max-h-[32vh] sm:max-h-[38vh] overflow-y-auto overscroll-contain p-2.5 space-y-2 border-b border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-zinc-950/95 shadow-inner"
                   style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }}
                 >
                   {customerCheques.map((chq, i) => {
-                    const isPending = chq.statusLabel === 'PENDING';
+                    const isPending = chq.statusLabel === 'PENDING' && chq.status !== 'BOUNCED';
                     const isRealized = chq.statusLabel === 'REALIZED';
-                    const isBounced = chq.statusLabel === 'BOUNCED';
+                    const isBounced = chq.statusLabel === 'RETURNED' || chq.status === 'BOUNCED';
 
                     return (
                       <div
@@ -2161,15 +2167,27 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                   type="button"
                                   onClick={() => handleOpenCancelReplace(chq)}
                                   className="h-8 px-2.5 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 dark:text-rose-300 dark:border-rose-800/80 cursor-pointer active:scale-95 transition-all shadow-2xs flex items-center gap-1.5"
-                                  title="Mark Cheque as Bounced or Issue Replacement"
+                                  title="Mark Cheque as Returned or Issue Replacement"
                                 >
                                   <RotateCcw className="size-3.5" />
-                                  <span>Bounce / Replace</span>
+                                  <span>Return / Replace</span>
                                 </button>
                               </div>
                             )}
                           </div>
                         </div>
+
+                        {chq.chequeDescription && (
+                          <div
+                            className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                              isBounced
+                                ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50 text-rose-800 dark:text-rose-200'
+                                : 'bg-slate-50 dark:bg-zinc-950/60 border-slate-200/80 dark:border-zinc-800 text-slate-600 dark:text-zinc-300'
+                            }`}
+                          >
+                            {chq.chequeDescription}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -2195,7 +2213,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     variant="outline"
                     className="text-[10px] font-bold border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 shrink-0"
                   >
-                    {customerCheques.filter((c) => c.statusLabel === 'PENDING').length} Pending
+                    {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').length} Pending
                   </Badge>
                 </div>
 
@@ -2203,7 +2221,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono">
                     <span className="text-slate-500 dark:text-zinc-400">Pending:</span>
                     <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                      Rs. {customerCheques.filter((c) => c.statusLabel === 'PENDING').reduce((s, c) => s + c.amount, 0).toLocaleString()}
+                      Rs. {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').reduce((s, c) => s + c.amount, 0).toLocaleString()}
                     </span>
                     <span className="text-slate-300 dark:text-zinc-700">•</span>
                     <span className="text-slate-500 dark:text-zinc-400">Realized:</span>
@@ -2223,8 +2241,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             </div>
           )}
 
-          {/* Modal Footer - Sticky Bottom */}
-          <div className="sticky bottom-0 z-10 p-3 sm:p-4 border-t border-slate-100 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xs flex items-center justify-between gap-2 shrink-0">
+          {/* Modal Footer - Normal Flex Bottom (Strictly below Upcoming Cheques Tray) */}
+          <div className="shrink-0 p-3 sm:p-4 border-t border-slate-100 dark:border-zinc-800 bg-white dark:bg-zinc-950 flex items-center justify-between gap-2">
             <Button variant="outline" size="sm" onClick={onClose} className="h-8 text-xs">
               Close
             </Button>
@@ -2502,7 +2520,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                 <span>Bounce / Replace Cheque #{replaceTargetCheque.chequeNumber}</span>
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500 dark:text-zinc-400">
-                Mark this cheque as bounced or cancelled, and optionally register a replacement cheque immediately.
+                Mark this cheque as returned or cancelled, and optionally register a replacement cheque immediately.
               </DialogDescription>
             </DialogHeader>
 

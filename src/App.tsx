@@ -35,6 +35,7 @@ import { WashPage } from './pages/WashPage';
 import { FinishingPage } from './pages/FinishingPage';
 import { ExpensesPage } from './pages/ExpensesPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { ChequesPage } from './pages/ChequesPage';
 import { Dashboard } from './pages/Dashboard';
 
 // Luxury Fashion Storefront Suite (Chanel Haute Couture Style)
@@ -494,6 +495,19 @@ export function App() {
                   </ProtectedRoute>
                 }
               />
+
+              {/* Customer Cheques & Returns Management Route */}
+              <Route
+                path="/system/cheques"
+                element={
+                  <ProtectedRoute requiredRole={['SUPER_ADMIN', 'ADMIN', 'STAFF', 'CASHIER', 'REP']}>
+                    <AdminPage>
+                      <ChequesPage />
+                    </AdminPage>
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/cheques" element={<Navigate to="/system/cheques" replace />} />
 
               {/* Raw Material Purchase Order Edit Route */}
               <Route

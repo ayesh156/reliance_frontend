@@ -15,6 +15,17 @@ export interface ParsedChequeInfo {
 }
 
 /**
+ * Maps internal database ChequeStatus enum values to standardized user-facing labels.
+ * Keeps `BOUNCED` intact at the DB/API level while displaying `RETURNED` everywhere in UI/exports.
+ */
+export function formatChequeStatusLabel(status?: string | null): 'RETURNED' | 'CLEARED' | 'PENDING' {
+  const s = String(status || 'PENDING').trim().toUpperCase();
+  if (s === 'BOUNCED' || s === 'RETURNED') return 'RETURNED';
+  if (s === 'CLEARED' || s === 'REALIZED' || s === 'COMPLETE') return 'CLEARED';
+  return 'PENDING';
+}
+
+/**
  * Universal helper that robustly extracts cheque particulars from payment records or receipts
  * regardless of how the metadata was stored (explicit fields, formatted strings, or loose text).
  *

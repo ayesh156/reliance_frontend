@@ -93,6 +93,8 @@ export interface ChequeRecord {
   maturityAlert?: string;
   alert?: string;
   reference?: string;
+  chequeDescription?: string;
+  description?: string;
 }
 
 export interface ChequeLedgerPdfOptions {
@@ -111,8 +113,9 @@ export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
   return rawRows.map((r) => {
     const rawStatus = String(r.statusLabel || r.status || '').toUpperCase();
     const isRealized = rawStatus === 'REALIZED' || rawStatus === 'CLEARED' || rawStatus === 'COMPLETE';
+    const isReturned = rawStatus === 'BOUNCED' || rawStatus === 'RETURNED';
 
-    const displayStatus = isRealized ? 'COMPLETE' : (r.statusLabel || r.status || '-');
+    const displayStatus = isRealized ? 'COMPLETE' : isReturned ? 'RETURNED' : (r.statusLabel || r.status || '-');
     const rawAlert = String(r.alert ?? r.maturityAlert ?? '').trim();
     let displayAlert = '';
     if (!isRealized && rawAlert && rawAlert !== 'N/A') {
@@ -126,6 +129,7 @@ export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
       chequeDate: r.chequeDate ? String(r.chequeDate).split('T')[0] : '-',
       invoiceNumber: r.invoiceNumber || '-',
       customerName: r.customerName || 'Walk-in Customer',
+      chequeDescription: r.chequeDescription || r.description || '-',
       amount: Number(r.amount || 0),
       status: displayStatus,
       statusLabel: displayStatus,
@@ -163,7 +167,7 @@ export async function generateChequeLedgerPdf(
   const rightMargin = 552.78;
   const contentWidth = rightMargin - startX;
 
-  const reportTitle = 'CHEQUE LEDGER & REALIZATION FORECAST';
+  const reportTitle = 'CHEQUE LEDGER';
   const dateLabel = options.dateRangeLabel || reportData.dateFilter?.presetLabel || 'This Year';
   const generatedTimestamp = formatReportTimestamp();
   const generatedBy = options.generatedBy || 'System Administrator';
@@ -188,7 +192,7 @@ export async function generateChequeLedgerPdf(
     { label: 'TOTAL CHEQUES', value: `${summary.totalChequesCount ?? mappedRows.length}` },
     { label: 'PENDING RECEIVABLES', value: formatCurrency(summary.totalPendingAmount || 0) },
     { label: 'REALIZED INFLOW', value: formatCurrency(summary.totalRealizedAmount || 0) },
-    { label: 'BOUNCED CHEQUES', value: `${summary.bounceCount || 0} (${formatCurrency(summary.totalBouncedAmount || 0)})` },
+    { label: 'RETURNED CHEQUES', value: `${summary.bounceCount || 0} (${formatCurrency(summary.totalBouncedAmount || 0)})` },
   ];
 
   const cardGap = 8;
@@ -220,6 +224,7 @@ export async function generateChequeLedgerPdf(
     r.chequeDate,
     r.invoiceNumber,
     r.customerName,
+    r.chequeDescription,
     formatAmountNum(r.amount),
     r.displayStatus,
     r.alert,
@@ -231,11 +236,11 @@ export async function generateChequeLedgerPdf(
     startY: curY,
     margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
     theme: 'plain',
-    head: [['CHQ #', 'BANK', 'CHQ DATE', 'INV #', 'CUSTOMER', 'AMOUNT (RS.)', 'STATUS', 'ALERT']],
+    head: [['CHQ #', 'BANK', 'CHQ DATE', 'INV #', 'CUSTOMER', 'DESCRIPTION', 'AMOUNT (RS.)', 'STATUS', 'ALERT']],
     body: tableData,
     foot: [
       [
-        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 6, styles: { halign: 'right', fontStyle: 'bold' } },
         { content: formatAmountNum(totalAmount), styles: { halign: 'right', fontStyle: 'bold' } },
         { content: '', colSpan: 2 },
       ],
@@ -243,11 +248,11 @@ export async function generateChequeLedgerPdf(
     headStyles: {
       fillColor: [248, 250, 252],
       textColor: [0, 0, 0],
-      fontSize: 7,
+      fontSize: 6.8,
       fontStyle: 'bold',
       lineColor: [0, 0, 0],
       lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
-      cellPadding: { top: 5, bottom: 5, left: 4, right: 4 },
+      cellPadding: { top: 5, bottom: 5, left: 3, right: 3 },
     },
     bodyStyles: {
       fillColor: [255, 255, 255],
@@ -255,7 +260,7 @@ export async function generateChequeLedgerPdf(
       fontSize: 7,
       lineColor: [226, 232, 240],
       lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
-      cellPadding: { top: 4, bottom: 4, left: 4, right: 4 },
+      cellPadding: { top: 4, bottom: 4, left: 3, right: 3 },
     },
     footStyles: {
       fillColor: [248, 250, 252],
@@ -264,18 +269,20 @@ export async function generateChequeLedgerPdf(
       fontStyle: 'bold',
       lineColor: [0, 0, 0],
       lineWidth: { top: 0.8, bottom: 0.8, left: 0, right: 0 },
-      cellPadding: { top: 5, bottom: 5, left: 4, right: 4 },
+      cellPadding: { top: 5, bottom: 5, left: 3, right: 3 },
     },
     columnStyles: {
-      0: { cellWidth: 60, halign: 'left', fontStyle: 'bold' },
-      1: { cellWidth: 70, halign: 'left' },
-      2: { cellWidth: 65, halign: 'left' },
-      3: { cellWidth: 55, halign: 'left' },
-      4: { cellWidth: 95, halign: 'left' },
-      5: { cellWidth: 75, halign: 'right' },
-      6: { cellWidth: 50, halign: 'center', fontStyle: 'bold' },
-      7: { cellWidth: 40.28, halign: 'center' },
+      0: { cellWidth: 52, halign: 'left', fontStyle: 'bold' },
+      1: { cellWidth: 42, halign: 'left' },
+      2: { cellWidth: 50, halign: 'left' },
+      3: { cellWidth: 38, halign: 'left' },
+      4: { cellWidth: 72, halign: 'left' },
+      5: { cellWidth: 88.28, halign: 'left' },
+      6: { cellWidth: 56, halign: 'right' },
+      7: { cellWidth: 54, halign: 'center', fontStyle: 'bold' },
+      8: { cellWidth: 58, halign: 'center' },
     },
+    rowPageBreak: 'avoid',
     pageBreak: 'auto',
     showHead: 'everyPage',
     showFoot: 'lastPage',
@@ -2236,6 +2243,8 @@ export interface StatementPdfInvoice {
   cheques?: any[];
   notes?: string;
   reference?: string;
+  chequeDescription?: string;
+  description?: string;
 }
 
 export interface StatementPdfCheque {

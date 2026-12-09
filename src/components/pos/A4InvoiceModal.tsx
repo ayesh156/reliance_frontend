@@ -13,6 +13,7 @@ import { openWhatsAppChat, generateCustomerInvoiceWhatsAppMessage } from '../../
 import { formatCustomerAddressCity, resolveMatchedCustomer } from '../../utils/customerAddress';
 import { print80mmThermalReceiptDirectly, getEffectivePrintFormat, type PrintFormat } from '../../utils/print';
 import { generate80mmThermalReceiptHtml } from '../../utils/thermalReceipt';
+import { formatChequeStatusLabel } from '../../utils/chequeParser';
 import { useAuth } from '../../contexts/AuthContext';
 
 export interface InvoiceModalProps {
@@ -125,6 +126,8 @@ export const generatePrintableInvoiceHtml = (
       method: string;
       amount: number;
       reference?: string;
+      isReturned?: boolean;
+      chequeDescription?: string;
     }
     const itemizedPayments: PaymentHistoryEntry[] = [];
 
@@ -144,11 +147,22 @@ export const generatePrintableInvoiceHtml = (
             ref = `Mat: ${matDate}`;
           }
         }
+        const chqStatusLabel = pMethod === 'CHEQUE' && p.chequeStatus ? formatChequeStatusLabel(p.chequeStatus) : '';
+        const isReturned = pMethod === 'CHEQUE' && chqStatusLabel === 'RETURNED';
+        const chqDesc = p.chequeDescription ? String(p.chequeDescription).trim() : '';
+        if (isReturned) {
+          ref = ref ? `${ref} [RETURNED]` : '[RETURNED]';
+        }
+        if (chqDesc) {
+          ref = ref ? `${ref} — ${chqDesc}` : chqDesc;
+        }
         itemizedPayments.push({
           dateTimeStr: dateStr,
           method: pMethod,
           amount: Number(p.amount) || 0,
           reference: ref,
+          isReturned,
+          chequeDescription: chqDesc || undefined,
         });
       });
     }
@@ -1021,14 +1035,20 @@ export const generatePrintableInvoiceHtml = (
                 <tr>
                   <td colspan="2" style="padding: 2px 0 4px 6px; font-size: 9.5px; color: #374151;">
                     ${itemizedPayments.map((p) => `
-                      <div class="payment-row" style="display: flex; justify-content: space-between; gap: 8px; padding: 1px 0;">
+                      <div class="payment-row" style="display: flex; justify-content: space-between; gap: 8px; padding: 1px 0;${p.isReturned ? ' color: #b91c1c; font-weight: 600;' : ''}">
                         <span><span class="payment-timestamp">&bull; ${p.dateTimeStr}</span> | ${p.method}${p.reference ? ` (${p.reference})` : ''}</span>
-                        <span style="font-weight: 600; white-space: nowrap;">Rs ${p.amount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</span>
+                        <span style="font-weight: 600; white-space: nowrap;${p.isReturned ? ' text-decoration: line-through;' : ''}">Rs ${p.amount.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</span>
                       </div>
                     `).join('')}
                   </td>
                 </tr>
                 ` : ''}
+                ${(() => {
+                  const returnedChqSum = itemizedPayments.filter((p) => p.isReturned).reduce((s, p) => s + p.amount, 0);
+                  return returnedChqSum > 0
+                    ? `<tr><td class="label" style="font-size: 10px; color: #b91c1c; font-weight: 600;">Returned Cheque(s)</td><td class="value" style="font-size: 10px; color: #b91c1c; font-weight: 600;">Rs ${returnedChqSum.toLocaleString('en-LK', { minimumFractionDigits: 2 })}</td></tr>`
+                    : '';
+                })()}
                 ${(tendered > paidAmount && !paymentMethodLabel.includes('CREDIT')) ? `
                 <tr>
                   <td class="label" style="font-size: 10px; color: #6b7280;">Cash Tendered</td>

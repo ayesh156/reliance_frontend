@@ -62,7 +62,10 @@ export const FinancialAuditModal: React.FC<FinancialAuditModalProps> = ({
   onClose,
   data,
 }) => {
+  const totalDiscounts = Number(data.totalDiscount) || 0;
+  const totalReturns = Number(data.totalReturns) || 0;
   const netSales = Number(data.netSales) || 0;
+  const grossSales = Number(data.grossRevenue) || (netSales + totalDiscounts + totalReturns);
   const cogs = Number(data.costOfGoodsSold ?? data.totalCostOfGoodsSold) || 0;
   const grossProfit = Number(data.grossProfit ?? (netSales - cogs)) || 0;
   const totalExpenses = Number(data.totalExpenses) || 0;
@@ -72,13 +75,15 @@ export const FinancialAuditModal: React.FC<FinancialAuditModalProps> = ({
     `Rs. ${(val || 0).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   /**
-   * Compact 2-line accrual P&L formula summary for clipboard export (matches 4 summary cards 1-to-1).
+   * Generates the full 3-stage accrual P&L waterfall summary for clipboard export
+   * (Gross Sales -> Discounts -> Sales Returns -> Net Sales -> COGS -> Gross Profit -> Expenses -> Net Profit).
    */
   const generateAuditSummaryText = () => {
     const periodLine = data.dateLabel ? ` (${data.dateLabel})` : '';
-    const line1 = `Gross Profit${periodLine}: ${formatRs(netSales)} (Total Sales) - ${formatRs(cogs)} (Cost of Sales) = ${formatRs(grossProfit)}`;
-    const line2 = `Net Profit: ${formatRs(grossProfit)} (Gross Profit) - ${formatRs(totalExpenses)} (Total Expenses) = ${formatRs(netProfit)}`;
-    return `${line1}\n${line2}`;
+    const line1 = `Net Sales${periodLine}: ${formatRs(grossSales)} (Gross Sales) - ${formatRs(totalDiscounts)} (Discounts) - ${formatRs(totalReturns)} (Sales Returns) = ${formatRs(netSales)}`;
+    const line2 = `Gross Profit: ${formatRs(netSales)} (Net Sales) - ${formatRs(cogs)} (COGS) = ${formatRs(grossProfit)}`;
+    const line3 = `Net Profit: ${formatRs(grossProfit)} (Gross Profit) - ${formatRs(totalExpenses)} (Expenses) = ${formatRs(netProfit)}`;
+    return `${line1}\n${line2}\n${line3}`;
   };
 
   /**
@@ -117,18 +122,46 @@ export const FinancialAuditModal: React.FC<FinancialAuditModalProps> = ({
           </DialogHeader>
         </div>
 
-        {/* Ultra-Compact Single-View 2-Block P&L Formula (Zero Scroll) */}
-        <div className="p-4 space-y-3 text-xs">
-          {/* Block 1: Gross Profit */}
+        {/* 3-Stage Accounting Waterfall: Net Sales -> Gross Profit -> Net Profit */}
+        <div className="p-4 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+          {/* Block 1: Gross Sales -> Discounts & Returns -> Net Sales */}
           <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-slate-600 dark:text-zinc-300 font-medium">Total Sales</span>
+              <span className="text-slate-600 dark:text-zinc-300 font-medium">Gross Sales</span>
+              <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
+                {formatRs(grossSales)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-slate-600 dark:text-zinc-300 font-medium">- Applied Discounts</span>
+              <span className="font-mono tabular-nums font-semibold text-slate-600 dark:text-zinc-300 whitespace-nowrap">
+                - {formatRs(totalDiscounts)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-amber-700 dark:text-amber-400 font-medium">- Sales Returns &amp; Credit Notes</span>
+              <span className="font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                - {formatRs(totalReturns)}
+              </span>
+            </div>
+            <div className="border-t border-slate-200 dark:border-zinc-800 pt-2 flex items-center justify-between gap-3">
+              <span className="font-bold text-slate-900 dark:text-white">= Net Sales</span>
+              <span className="font-mono tabular-nums font-bold text-sm text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                {formatRs(netSales)}
+              </span>
+            </div>
+          </div>
+
+          {/* Block 2: Gross Profit */}
+          <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-slate-600 dark:text-zinc-300 font-medium">Net Sales</span>
               <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
                 {formatRs(netSales)}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-slate-600 dark:text-zinc-300 font-medium">- Cost of Sales</span>
+              <span className="text-slate-600 dark:text-zinc-300 font-medium">- Cost of Sales (COGS)</span>
               <span className="font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
                 - {formatRs(cogs)}
               </span>
@@ -141,7 +174,7 @@ export const FinancialAuditModal: React.FC<FinancialAuditModalProps> = ({
             </div>
           </div>
 
-          {/* Block 2: Net Profit */}
+          {/* Block 3: Net Profit */}
           <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <span className="text-slate-600 dark:text-zinc-300 font-medium">Gross Profit</span>

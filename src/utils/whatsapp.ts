@@ -3,6 +3,7 @@
  * Sanitizes phone numbers to International format and builds structured receipt texts without emojis.
  */
 import { formatCustomerAddressCity, resolveMatchedCustomer } from './customerAddress';
+import { formatChequeStatusLabel } from './chequeParser';
 
 export const sanitizeWhatsAppPhone = (phone?: string | null): string | null => {
   if (!phone) return null;
@@ -192,6 +193,7 @@ export const generateCustomerInvoiceWhatsAppMessage = (
     method: string;
     amount: number;
     reference?: string;
+    isReturned?: boolean;
   }
   const recordedPayments: WaPaymentEntry[] = [];
   if (Array.isArray(order.payments) && order.payments.length > 0) {
@@ -208,11 +210,21 @@ export const generateCustomerInvoiceWhatsAppMessage = (
           ref = `Mat: ${matDate}`;
         }
       }
+      const chqStatusLabel = pMethod === 'CHEQUE' && p.chequeStatus ? formatChequeStatusLabel(p.chequeStatus) : '';
+      const isReturned = pMethod === 'CHEQUE' && chqStatusLabel === 'RETURNED';
+      const chqDesc = p.chequeDescription ? String(p.chequeDescription).trim() : '';
+      if (isReturned) {
+        ref = ref ? `${ref} [RETURNED]` : '[RETURNED]';
+      }
+      if (chqDesc) {
+        ref = ref ? `${ref} (${chqDesc})` : `(${chqDesc})`;
+      }
       recordedPayments.push({
         dateTimeStr: dateStr,
         method: pMethod,
         amount: Number(p.amount) || 0,
         reference: ref,
+        isReturned,
       });
     });
   } else if (Array.isArray(order.splitPayments) && order.splitPayments.length > 0) {
@@ -444,6 +456,10 @@ export const generateCustomerInvoiceWhatsAppMessage = (
       recordedPayments.forEach((p) => {
         text += `• ${p.dateTimeStr} | ${p.method}${p.reference ? ` | ${p.reference}` : ''} | Rs. ${p.amount.toLocaleString('en-LK')}\n`;
       });
+      const returnedChqSum = recordedPayments.filter((p) => p.isReturned).reduce((s, p) => s + p.amount, 0);
+      if (returnedChqSum > 0) {
+        text += `*Returned Cheque(s):* Rs. ${returnedChqSum.toLocaleString('en-LK')}\n`;
+      }
     }
     text += `*This Bill Due:* Rs. ${due.toLocaleString('en-LK')}\n`;
     if (totalCustomerDebt > 0) {
@@ -464,6 +480,10 @@ export const generateCustomerInvoiceWhatsAppMessage = (
       recordedPayments.forEach((p) => {
         text += `• ${p.dateTimeStr} | ${p.method}${p.reference ? ` | ${p.reference}` : ''} | Rs. ${p.amount.toLocaleString('en-LK')}\n`;
       });
+      const returnedChqSum = recordedPayments.filter((p) => p.isReturned).reduce((s, p) => s + p.amount, 0);
+      if (returnedChqSum > 0) {
+        text += `*Returned Cheque(s):* Rs. ${returnedChqSum.toLocaleString('en-LK')}\n`;
+      }
     }
 
     if (due > 0) {

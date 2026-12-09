@@ -64,24 +64,24 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
   return (
     <div
       className={cn(
-        'flex items-center justify-between pt-4 mt-2 border-t border-slate-100 dark:border-zinc-800 text-xs',
+        'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-4 mt-2 border-t border-slate-100 dark:border-zinc-800 text-xs',
         className
       )}
     >
-      <span className="text-zinc-400 dark:text-zinc-500 font-normal">
+      <span className="text-zinc-400 dark:text-zinc-500 font-normal truncate">
         {countText}
       </span>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
         <Button
           variant="outline"
           size="sm"
           disabled={safeCurrentPage <= 1}
           onClick={() => onPageChange(safeCurrentPage - 1)}
-          className="rounded-xl h-8 px-2.5 text-xs font-medium cursor-pointer transition-colors"
+          className="rounded-xl h-8 px-2.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
         >
           <ChevronLeft className="size-3.5 mr-1" /> Prev
         </Button>
-        <span className="px-2 font-semibold text-slate-800 dark:text-zinc-200">
+        <span className="px-2 font-semibold text-slate-800 dark:text-zinc-200 whitespace-nowrap shrink-0">
           {safeCurrentPage} / {safeTotalPages}
         </span>
         <Button
@@ -89,7 +89,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
           size="sm"
           disabled={safeCurrentPage >= safeTotalPages}
           onClick={() => onPageChange(safeCurrentPage + 1)}
-          className="rounded-xl h-8 px-2.5 text-xs font-medium cursor-pointer transition-colors"
+          className="rounded-xl h-8 px-2.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
         >
           Next <ChevronRight className="size-3.5 ml-1" />
         </Button>
