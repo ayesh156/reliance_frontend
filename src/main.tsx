@@ -50,42 +50,80 @@ window.addEventListener('error', (event) => {
  * 3. Instruct the waiting Service Worker to SKIP_WAITING.
  * 4. Perform a single clean hard reload so the newest assets mount with zero stale cache.
  */
+const ACTIVE_VERSION_KEY = 'reliance_active_build_version';
 const PENDING_UPDATE_KEY = 'reliance_pending_build_update';
-const RELOAD_GUARD_KEY = 'reliance_deferred_reload_executed';
+const HARD_RELOAD_GUARD_KEY = 'reliance_hard_reloaded_version';
 
-if (typeof window !== 'undefined' && import.meta.env.PROD) {
-  const pendingUpdate = localStorage.getItem(PENDING_UPDATE_KEY);
-  const alreadyReloaded = sessionStorage.getItem(RELOAD_GUARD_KEY);
+/**
+ * Deferred Hard-Refresh on Natural User Reload (Executed BEFORE createRoot):
+ * Never interrupts an active cashier or admin mid-session.
+ * On natural page load / F5 / reopen, checks:
+ * 1. Queued `reliance_pending_build_update` in localStorage
+ * 2. Waiting Service Worker (`reg.waiting`)
+ * 3. Live `/version.json?_t=...` (1500ms timeout) vs `reliance_active_build_version`
+ * If a newer build is available and not yet reloaded in this session, purges Cache Storage,
+ * activates any waiting SW (`SKIP_WAITING`), and executes a single clean `window.location.reload()`.
+ */
+async function applyPendingUpdateOnReload(): Promise<boolean> {
+  if (typeof window === 'undefined' || !import.meta.env.PROD) return false;
 
-  if (pendingUpdate && !alreadyReloaded) {
-    sessionStorage.setItem(RELOAD_GUARD_KEY, 'true');
-    localStorage.removeItem(PENDING_UPDATE_KEY);
+  try {
+    const pendingBuild = localStorage.getItem(PENDING_UPDATE_KEY);
+    const activeVersion = localStorage.getItem(ACTIVE_VERSION_KEY);
 
-    if ('caches' in window) {
-      caches.keys().then((cacheNames) => {
-        Promise.all(cacheNames.map((name) => caches.delete(name))).finally(() => {
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then((registrations) => {
-              for (const reg of registrations) {
-                if (reg.waiting) {
-                  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-                }
-              }
-              window.location.reload();
-            }).catch(() => {
-              window.location.reload();
-            });
-          } else {
-            window.location.reload();
-          }
-        });
-      }).catch(() => {
-        window.location.reload();
+    const reg = 'serviceWorker' in navigator
+      ? await navigator.serviceWorker.getRegistration().catch(() => undefined)
+      : undefined;
+
+    let remoteVersion: string | null = null;
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`/version.json?_t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
       });
+      window.clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.version) remoteVersion = String(data.version);
+      }
+    } catch {
+      // Offline or timeout — rely on pendingBuild / reg.waiting
     }
-  } else if (alreadyReloaded) {
-    sessionStorage.removeItem(RELOAD_GUARD_KEY);
+
+    const hasNewRemote = Boolean(activeVersion && remoteVersion && remoteVersion !== activeVersion);
+    const needsUpdate = Boolean(pendingBuild || reg?.waiting || hasNewRemote);
+    const targetVersion = remoteVersion || pendingBuild || (reg?.waiting ? String(Date.now()) : null);
+    const alreadyReloadedFor = sessionStorage.getItem(HARD_RELOAD_GUARD_KEY);
+
+    if (needsUpdate && targetVersion && alreadyReloadedFor !== targetVersion) {
+      sessionStorage.setItem(HARD_RELOAD_GUARD_KEY, targetVersion);
+      localStorage.removeItem(PENDING_UPDATE_KEY);
+      localStorage.setItem(ACTIVE_VERSION_KEY, targetVersion);
+
+      if ('caches' in window) {
+        const keys = await caches.keys().catch(() => [] as string[]);
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+
+      window.location.reload();
+      return true;
+    }
+
+    if (remoteVersion && !activeVersion) {
+      localStorage.setItem(ACTIVE_VERSION_KEY, remoteVersion);
+    }
+  } catch {
+    // Fail open so app always boots
   }
+
+  return false;
 }
 
 /**
@@ -99,39 +137,31 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
-        console.log('[PWA] Service Worker registered with scope:', registration.scope);
-
-        // If an updated worker is waiting in the background, mark pending update WITHOUT reloading
         if (registration.waiting) {
           localStorage.setItem(PENDING_UPDATE_KEY, String(Date.now()));
-          console.log('[PWA] New build waiting in background. Update deferred until next reload.');
         }
 
-        // Detect new versions downloaded in the background
         registration.addEventListener('updatefound', () => {
           const newWorker = registration.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                // New build ready in background: flag for next reload without reloading now
                 localStorage.setItem(PENDING_UPDATE_KEY, String(Date.now()));
-                console.log('[PWA] New build downloaded in background. Update deferred until next natural reload.');
               }
             });
           }
         });
 
-        // Background update checks on tab focus / document visibility
         const checkForUpdates = () => {
           registration.update().catch(() => {});
           fetch(`/version.json?_t=${Date.now()}`, { cache: 'no-store' })
             .then((r) => r.json())
             .then((data) => {
-              const currentVersion = localStorage.getItem('reliance_app_version');
+              const currentVersion = localStorage.getItem(ACTIVE_VERSION_KEY);
               if (currentVersion && data?.version && String(data.version) !== currentVersion) {
                 localStorage.setItem(PENDING_UPDATE_KEY, String(data.version));
-              } else if (data?.version) {
-                localStorage.setItem('reliance_app_version', String(data.version));
+              } else if (data?.version && !currentVersion) {
+                localStorage.setItem(ACTIVE_VERSION_KEY, String(data.version));
               }
             })
             .catch(() => {});
@@ -144,7 +174,6 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
           }
         });
 
-        // Periodic background update check every 30 minutes
         setInterval(checkForUpdates, 30 * 60 * 1000);
       })
       .catch((error) => {
@@ -176,12 +205,18 @@ if (typeof window !== 'undefined') {
   }, 1200);
 }
 
-const rootElement = document.getElementById('root');
+async function bootstrapApp() {
+  const reloading = await applyPendingUpdateOnReload();
+  if (reloading) return;
 
-if (rootElement) {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
+  const rootElement = document.getElementById('root');
+  if (rootElement) {
+    createRoot(rootElement).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+  }
 }
+
+bootstrapApp();

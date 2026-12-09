@@ -11,40 +11,43 @@ import 'react-toastify/dist/ReactToastify.css';
 import { TooltipProvider } from './components/ui/tooltip';
 import { OfflineSentinel } from './components/common/OfflineSentinel';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { AttributesPage } from './pages/AttributesPage';
 import { useVersionCheck } from './hooks/useVersionCheck';
 import { getFirstAllowedRoute } from './utils/navigation';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-// Active Pages (Phase 1 & Phase 2)
+// Lightweight Eager Shell / Auth Pages
 import { Login } from './pages/Login';
-import { Products } from './pages/Products';
-import { ProductFormPage } from './pages/ProductFormPage';
-import { Settings } from './pages/Settings';
-import { RawMaterialShopsPage } from './pages/RawMaterialShopsPage';
-import { RawMaterialItemsPage } from './pages/RawMaterialItemsPage';
-import { CustomersPage } from './pages/CustomersPage';
-import { QuickInvoicePage } from './pages/QuickInvoicePage';
-import { InvoicesPage } from './pages/InvoicesPage';
-import { OrdersPage } from './pages/OrdersPage';
-import { OrderCreatePage } from './pages/OrderCreatePage';
-import { BuyRawMaterialsPage } from './pages/BuyRawMaterialsPage';
-import BuyRawMaterialFormPage from './pages/BuyRawMaterialFormPage';
-import { CuttingListPage } from './pages/CuttingListPage';
-import { LinePage } from './pages/LinePage';
-import { WashPage } from './pages/WashPage';
-import { FinishingPage } from './pages/FinishingPage';
-import { ExpensesPage } from './pages/ExpensesPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { ChequesPage } from './pages/ChequesPage';
-import { Dashboard } from './pages/Dashboard';
-
-// Luxury Fashion Storefront Suite (Chanel Haute Couture Style)
 import { StorefrontLayout } from './components/storefront/StorefrontLayout';
-import { HomePage } from './pages/storefront/HomePage';
-import { ShopPage } from './pages/storefront/ShopPage';
-import { AboutPage } from './pages/storefront/AboutPage';
-import { ContactPage } from './pages/storefront/ContactPage';
-import { ProductDetailPage } from './pages/storefront/ProductDetailPage';
+
+// Lazy-Loaded Route Chunks (with automatic ChunkLoadError recovery)
+const AttributesPage = lazyWithRetry(() => import('./pages/AttributesPage').then((m) => ({ default: m.AttributesPage })));
+const Products = lazyWithRetry(() => import('./pages/Products').then((m) => ({ default: m.Products })));
+const ProductFormPage = lazyWithRetry(() => import('./pages/ProductFormPage').then((m) => ({ default: m.ProductFormPage })));
+const Settings = lazyWithRetry(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const RawMaterialShopsPage = lazyWithRetry(() => import('./pages/RawMaterialShopsPage').then((m) => ({ default: m.RawMaterialShopsPage })));
+const RawMaterialItemsPage = lazyWithRetry(() => import('./pages/RawMaterialItemsPage').then((m) => ({ default: m.RawMaterialItemsPage })));
+const CustomersPage = lazyWithRetry(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
+const QuickInvoicePage = lazyWithRetry(() => import('./pages/QuickInvoicePage').then((m) => ({ default: m.QuickInvoicePage })));
+const InvoicesPage = lazyWithRetry(() => import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage })));
+const OrdersPage = lazyWithRetry(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
+const OrderCreatePage = lazyWithRetry(() => import('./pages/OrderCreatePage').then((m) => ({ default: m.OrderCreatePage })));
+const BuyRawMaterialsPage = lazyWithRetry(() => import('./pages/BuyRawMaterialsPage').then((m) => ({ default: m.BuyRawMaterialsPage })));
+const BuyRawMaterialFormPage = lazyWithRetry(() => import('./pages/BuyRawMaterialFormPage'));
+const CuttingListPage = lazyWithRetry(() => import('./pages/CuttingListPage').then((m) => ({ default: m.CuttingListPage })));
+const LinePage = lazyWithRetry(() => import('./pages/LinePage').then((m) => ({ default: m.LinePage })));
+const WashPage = lazyWithRetry(() => import('./pages/WashPage').then((m) => ({ default: m.WashPage })));
+const FinishingPage = lazyWithRetry(() => import('./pages/FinishingPage').then((m) => ({ default: m.FinishingPage })));
+const ExpensesPage = lazyWithRetry(() => import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage })));
+const ReportsPage = lazyWithRetry(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const ChequesPage = lazyWithRetry(() => import('./pages/ChequesPage').then((m) => ({ default: m.ChequesPage })));
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+
+// Lazy-Loaded Luxury Fashion Storefront Suite
+const HomePage = lazyWithRetry(() => import('./pages/storefront/HomePage').then((m) => ({ default: m.HomePage })));
+const ShopPage = lazyWithRetry(() => import('./pages/storefront/ShopPage').then((m) => ({ default: m.ShopPage })));
+const AboutPage = lazyWithRetry(() => import('./pages/storefront/AboutPage').then((m) => ({ default: m.AboutPage })));
+const ContactPage = lazyWithRetry(() => import('./pages/storefront/ContactPage').then((m) => ({ default: m.ContactPage })));
+const ProductDetailPage = lazyWithRetry(() => import('./pages/storefront/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })));
 
 /**
  * Theme-aware ToastContainer with explicit `pointer-events: auto` so toast & cheque

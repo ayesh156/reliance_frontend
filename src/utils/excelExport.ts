@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-
 export type ExcelCellValue = string | number | boolean | null | undefined;
 
 export interface ExportToXlsxOptions {
@@ -33,7 +31,7 @@ export interface ExportToXlsxOptions {
  * - Explicit numeric formatting (`#,##0.00` for currency/decimals, `#,##0` for integers)
  * - Auto-fit column widths (`ws['!cols']`) bounded by `minColWidths` and `maxColWidth`
  */
-export function exportToXlsx({
+export async function exportToXlsx({
   filename,
   sheetName,
   headers,
@@ -45,7 +43,10 @@ export function exportToXlsx({
   integerColumns = [],
   minColWidths = [],
   maxColWidth = 54,
-}: ExportToXlsxOptions): void {
+}: ExportToXlsxOptions): Promise<void> {
+  // Load heavy SheetJS library on-demand only when exporting an Excel workbook
+  const XLSX = await import('xlsx');
+
   const aoa: ExcelCellValue[][] = [headers, ...rows];
   if (footerRow && footerRow.length > 0) {
     aoa.push(footerRow);

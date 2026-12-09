@@ -25,8 +25,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: false, // Registered manually with auto-update lifecycle in src/main.tsx
+      registerType: 'prompt',
+      injectRegister: false, // Registered manually with deferred update lifecycle in src/main.tsx
       devOptions: {
         // Disabled in local development to prevent WorkerGlobalScope importScripts / dev-sw.js errors
         enabled: false,
@@ -37,7 +37,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api/],
+        navigateFallbackDenylist: [/^\/api/, /^\/version\.json/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff2}'],
         globIgnores: ['**/version.json'],
       },
@@ -132,6 +132,11 @@ export default defineConfig({
             return 'vendor-ui';
           }
 
+          // Excel export engine (loaded dynamically on-demand via excelExport.ts)
+          if (normalized.includes('/node_modules/xlsx/')) {
+            return 'vendor-xlsx';
+          }
+
           // Utilities & Media processing
           if (
             normalized.includes('/node_modules/date-fns/') ||
@@ -143,6 +148,6 @@ export default defineConfig({
         },
       },
     },
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 1000,
   },
 })
