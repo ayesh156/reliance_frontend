@@ -22,6 +22,13 @@ import { round2, formatQty2 } from '../lib/utils';
 import { toast } from 'react-toastify';
 import { MaterialFormModal, type CreatedMaterialResult } from '../components/materials/MaterialFormModal';
 import {
+  type SizeBreakdownMap,
+  parseSizeStockJson,
+  expandSizeRange,
+  sumSizeBreakdown,
+  sortSizeLabels,
+} from '../utils/sizeMatrix';
+import {
   ArrowLeft,
   Factory,
   PlusCircle,
@@ -67,6 +74,8 @@ export const ProductionFormPage: React.FC = () => {
   // Inline Material Creation Modal state
   const [isMaterialModalOpen, setIsMaterialModalOpen] = useState(false);
   const [activeMaterialLineIndex, setActiveMaterialLineIndex] = useState<number | null>(null);
+  const [sizeBreakdown, setSizeBreakdown] = useState<SizeBreakdownMap>({});
+  const [showSizeBreakdown, setShowSizeBreakdown] = useState<boolean>(false);
 
   const handleMaterialCreated = (newMat: CreatedMaterialResult) => {
     setRawMaterialsList((prev) => {
@@ -128,6 +137,8 @@ export const ProductionFormPage: React.FC = () => {
             color: v.color || null,
             sku: v.sku || '',
             stock: Number(v.stock) || 0,
+            sizeStockJson: v.sizeStockJson || null,
+            sizeStep: v.sizeStep || 2,
           })),
         }))
       );
@@ -306,6 +317,11 @@ export const ProductionFormPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      const cleanedBd: SizeBreakdownMap = {};
+      Object.entries(sizeBreakdown).forEach(([sz, q]) => {
+        const n = Math.floor(Number(q) || 0);
+        if (sz && n > 0) cleanedBd[sz] = n;
+      });
       const payload = {
         productId: Number(formProductId),
         variantId: formVariantId ? Number(formVariantId) : null,
@@ -314,6 +330,18 @@ export const ProductionFormPage: React.FC = () => {
         reason: formReason,
         notes: formNotes,
         productionDate: formProductionDate,
+        ...(Object.keys(cleanedBd).length > 0
+          ? {
+              targetProducts: [
+                {
+                  productId: Number(formProductId),
+                  variantId: formVariantId ? Number(formVariantId) : null,
+                  plannedQty: completed,
+                  sizeBreakdown: cleanedBd,
+                },
+              ],
+            }
+          : {}),
         materials: formMaterials.map((m) => ({
           rawMaterialId: Number(m.rawMaterialId),
           issuedQty: Number(m.issuedQty),
@@ -531,6 +559,61 @@ export const ProductionFormPage: React.FC = () => {
             />
           </div>
         </div>
+
+        {/* Collapsible Size Breakdown Matrix (Optional per-size quantities) */}
+        {(() => {
+          const activeVar: any = availableVariants.find((v) => String(v.id) === String(formVariantId));
+          const entries = activeVar ? parseSizeStockJson(activeVar.sizeStockJson) : [];
+          const sizeList = entries.length > 0
+            ? entries.map((e) => e.size)
+            : activeVar?.size
+            ? sortSizeLabels(expandSizeRange(activeVar.size, activeVar.sizeStep ?? 2))
+            : [];
+          if (sizeList.length === 0) return null;
+
+          return (
+            <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowSizeBreakdown((p) => !p)}
+                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1.5 cursor-pointer"
+              >
+                <Layers className="size-3.5" />
+                <span>
+                  {showSizeBreakdown ? 'Hide Size Breakdown' : `Optional: Enter Size-Wise Quantities (${sizeList.join(', ')})`}
+                </span>
+              </button>
+
+              {showSizeBreakdown && (
+                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800">
+                  {sizeList.map((sz) => (
+                    <div key={sz} className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold text-slate-600 dark:text-zinc-300 block text-center">
+                        Size {sz}
+                      </label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={sizeBreakdown[sz] || ''}
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0);
+                          const next = { ...sizeBreakdown, [sz]: val };
+                          if (val <= 0) delete next[sz];
+                          setSizeBreakdown(next);
+                          const sum = sumSizeBreakdown(next);
+                          if (sum > 0) setFormCompletedQty(sum);
+                        }}
+                        placeholder="0"
+                        className="h-8 text-center font-mono text-xs font-bold"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* ── Section 2: Raw Materials Allocation (GRN Table Layout) ── */}

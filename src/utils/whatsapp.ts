@@ -4,6 +4,7 @@
  */
 import { formatCustomerAddressCity, resolveMatchedCustomer } from './customerAddress';
 import { formatChequeStatusLabel } from './chequeParser';
+import { parseSizeBreakdownJson, formatSizeBreakdownCompact } from './sizeMatrix';
 
 export const sanitizeWhatsAppPhone = (phone?: string | null): string | null => {
   if (!phone) return null;
@@ -362,7 +363,12 @@ export const generateCustomerInvoiceWhatsAppMessage = (
         const itemDisc = Number(item.discount || 0);
         const discText = itemDisc > 0 ? ` (Disc: -Rs. ${itemDisc.toLocaleString('en-LK')})` : '';
         const lineTotal = Number(item.price || (Number(item.unitPrice || 0) * Number(item.quantity || 1) - itemDisc)).toLocaleString('en-LK');
-        return `${i + 1}. *${name}*${meta}\n   ${item.quantity} pcs x Rs. ${unitPrice}${discText} = *Rs. ${lineTotal}*`;
+        const breakdownFormatted = formatSizeBreakdownCompact(
+          parseSizeBreakdownJson(item.sizeBreakdownJson ?? item.sizeBreakdown),
+          true
+        );
+        const breakdownLine = breakdownFormatted ? `\n   Breakdown: ${breakdownFormatted}` : '';
+        return `${i + 1}. *${name}*${meta}${breakdownLine}\n   ${item.quantity} pcs x Rs. ${unitPrice}${discText} = *Rs. ${lineTotal}*`;
       })
       .join('\n');
   }
@@ -1128,7 +1134,8 @@ export const buildProductWhatsAppUrl = (
   priceTier: 'wholesale' | 'retail' | 'w' | 'r' = 'retail',
   productUrl?: string,
   companyPhone: string = '94711350123',
-  quantity: number = 1
+  quantity: number = 1,
+  selectedSizeItems?: Array<{ color?: string; size: string; qty: number; unitPrice: number }>
 ): string => {
   if (!product) return '';
 
@@ -1154,21 +1161,52 @@ export const buildProductWhatsAppUrl = (
     resolvedUrl = `${window.location.origin}/product/${product.id}${isWholesale ? '?tier=w' : '?tier=r'}`;
   }
 
-  const greetingLine = `Hello Reliance Atelier! I would like to order ${safeQty} ${safeQty === 1 ? 'piece' : 'pieces'} of [${styleNo}] - ${product.name}. Please confirm availability, size fitting, and order details. Thank you!`;
+  const validSizeItems = Array.isArray(selectedSizeItems)
+    ? selectedSizeItems.filter((it) => it.qty > 0)
+    : [];
+  const isMultiSize = validSizeItems.length > 1;
+  const computedTotalQty = isMultiSize
+    ? validSizeItems.reduce((sum, it) => sum + it.qty, 0)
+    : safeQty;
+  const computedGrandTotal = isMultiSize
+    ? validSizeItems.reduce((sum, it) => sum + it.qty * it.unitPrice, 0)
+    : totalAmount;
+  const formattedGrandTotal = `Rs. ${Number(computedGrandTotal).toLocaleString('en-LK', { minimumFractionDigits: 2 })}`;
 
-  const messageLines = [
-    `*RELIANCE BRANDED MENS CLOTHING — ORDER INQUIRY*`,
-    `-------------------------------------------`,
-    `*Style / Model No:* ${styleNo}`,
-    `*Garment:* ${product.name}`,
-    `*Quantity:* ${safeQty} ${safeQty === 1 ? 'pc' : 'pcs'}`,
-    `*Selected Variant:* Size: ${size} | Color: ${color}`,
-    `*Unit ${priceLabel}:* ${formattedPrice}`,
-    ...(safeQty > 1 ? [`*Estimated Total:* ${formattedTotal}`] : []),
-    `*Product Link:* ${resolvedUrl || '-'}`,
-    `-------------------------------------------`,
-    greetingLine,
-  ];
+  const greetingLine = `Hello Reliance Atelier! I would like to order ${computedTotalQty} ${computedTotalQty === 1 ? 'piece' : 'pieces'} of [${styleNo}] - ${product.name}. Please confirm availability, size fitting, and order details. Thank you!`;
+
+  const hasDistinctColors = new Set(validSizeItems.map((it) => it.color).filter(Boolean)).size > 1;
+  const messageLines = isMultiSize
+    ? [
+        `*RELIANCE BRANDED MENS CLOTHING — ORDER INQUIRY*`,
+        `-------------------------------------------`,
+        `*Style / Model No:* ${styleNo}`,
+        `*Garment:* ${product.name}`,
+        ...(!hasDistinctColors ? [`*Color:* ${validSizeItems[0]?.color || color}`] : []),
+        hasDistinctColors ? `*Order Items:*` : `*Order Items:*`,
+        ...validSizeItems.map((it) => {
+          const prefix = it.color && hasDistinctColors ? `${it.color} — Size ${it.size}` : `Size ${it.size}`;
+          return `  • ${prefix}: ${it.qty} ${it.qty === 1 ? 'pc' : 'pcs'} (Rs. ${Number(it.unitPrice).toLocaleString('en-LK', { minimumFractionDigits: 2 })} each)`;
+        }),
+        `*Total Quantity:* ${computedTotalQty} ${computedTotalQty === 1 ? 'pc' : 'pcs'}`,
+        `*Estimated Total:* ${formattedGrandTotal}`,
+        `*Product Link:* ${resolvedUrl || '-'}`,
+        `-------------------------------------------`,
+        greetingLine,
+      ]
+    : [
+        `*RELIANCE BRANDED MENS CLOTHING — ORDER INQUIRY*`,
+        `-------------------------------------------`,
+        `*Style / Model No:* ${styleNo}`,
+        `*Garment:* ${product.name}`,
+        `*Quantity:* ${safeQty} ${safeQty === 1 ? 'pc' : 'pcs'}`,
+        `*Selected Variant:* Size: ${validSizeItems[0]?.size || size} | Color: ${validSizeItems[0]?.color || color}`,
+        `*Unit ${priceLabel}:* ${formattedPrice}`,
+        ...(safeQty > 1 ? [`*Estimated Total:* ${formattedTotal}`] : []),
+        `*Product Link:* ${resolvedUrl || '-'}`,
+        `-------------------------------------------`,
+        greetingLine,
+      ];
 
   const fullMessage = messageLines.join('\n');
   const cleanPhone = sanitizeWhatsAppPhone(companyPhone) || '94711350123';
@@ -1183,9 +1221,10 @@ export const openProductWhatsAppInquiry = (
   priceTier: 'wholesale' | 'retail' | 'w' | 'r' = 'retail',
   productUrl?: string,
   companyPhone: string = '94711350123',
-  quantity: number = 1
+  quantity: number = 1,
+  selectedSizeItems?: Array<{ color?: string; size: string; qty: number; unitPrice: number }>
 ) => {
-  const url = buildProductWhatsAppUrl(product, selectedVariant, priceTier, productUrl, companyPhone, quantity);
+  const url = buildProductWhatsAppUrl(product, selectedVariant, priceTier, productUrl, companyPhone, quantity, selectedSizeItems);
   if (!url) return;
 
   const isMobile = /Android|iPhone|iPad|iPod/i.test(

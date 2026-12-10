@@ -88,7 +88,11 @@ export const ReturnSplitModal: React.FC<ReturnSplitModalProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(val) => !val && handleClose()}>
-      <DialogContent className="max-w-md w-full p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-xl animate-in fade-in-50 zoom-in-95">
+      <DialogContent
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        className="max-w-md w-full p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-xl animate-in fade-in-50 zoom-in-95"
+      >
         <DialogHeader className="space-y-1">
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50">

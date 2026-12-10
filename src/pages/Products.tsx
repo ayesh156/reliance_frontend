@@ -5,6 +5,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatCurrency, getProductImageUrl, handleImageError } from '../lib/utils';
 import { get, post, put, del } from '../lib/api';
+import { parseSizeStockJson, getVariantPriceRange } from '../utils/sizeMatrix';
 import { toast } from 'react-toastify';
 
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
@@ -835,19 +836,58 @@ export const Products: React.FC = () => {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800/80 text-[11px]">
-                      <div className="flex flex-col">
-                        <span className="text-[10px] font-medium text-slate-400 dark:text-zinc-500">Wholesale (Rep)</span>
-                        <span className="font-bold font-mono text-amber-600 dark:text-amber-400 text-xs">
-                          {v ? formatCurrency(v.wholesalePrice) : '-'}
-                        </span>
-                      </div>
-                      <div className="flex flex-col text-right">
-                        <span className="text-[10px] font-medium text-slate-400 dark:text-zinc-500">Retail (POS)</span>
-                        <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400 text-xs">
-                          {v ? formatCurrency(v.retailPrice) : '-'}
-                        </span>
-                      </div>
+                      {(() => {
+                        const se = v ? parseSizeStockJson(v.sizeStockJson) : [];
+                        const wsRange = v ? getVariantPriceRange(se, v, 'WHOLESALE') : null;
+                        const rtRange = v ? getVariantPriceRange(se, v, 'RETAIL') : null;
+                        return (
+                          <>
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-medium text-slate-400 dark:text-zinc-500">Wholesale (Rep)</span>
+                              <span className="font-bold font-mono text-amber-600 dark:text-amber-400 text-xs">
+                                {wsRange
+                                  ? wsRange.min !== wsRange.max
+                                    ? `${formatCurrency(wsRange.min)} – ${wsRange.max.toLocaleString()}`
+                                    : formatCurrency(wsRange.min)
+                                  : '-'}
+                              </span>
+                            </div>
+                            <div className="flex flex-col text-right">
+                              <span className="text-[10px] font-medium text-slate-400 dark:text-zinc-500">Retail (POS)</span>
+                              <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400 text-xs">
+                                {rtRange
+                                  ? rtRange.min !== rtRange.max
+                                    ? `${formatCurrency(rtRange.min)} – ${rtRange.max.toLocaleString()}`
+                                    : formatCurrency(rtRange.min)
+                                  : '-'}
+                              </span>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
+
+                    {(() => {
+                      const allSizeChips = (p.variants || []).flatMap((vr) =>
+                        parseSizeStockJson(vr.sizeStockJson).map((s) => ({ key: `${vr.id}-${s.size}`, ...s }))
+                      );
+                      return allSizeChips.length > 0 ? (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {allSizeChips.slice(0, 7).map((sc) => (
+                            <span
+                              key={sc.key}
+                              className={`px-1.5 py-0 rounded text-[9px] font-mono border ${
+                                sc.stock > 0
+                                  ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                  : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                              }`}
+                            >
+                              {sc.size}:{sc.stock}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null;
+                    })()}
 
                     <div className="flex items-center justify-between pt-1">
                       <Badge variant={stock > 10 ? 'success' : 'destructive'} dot className="text-[10px]">
@@ -949,9 +989,32 @@ export const Products: React.FC = () => {
                           {v ? formatCurrency(v.wholesalePrice) : '-'}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={stock > 10 ? 'success' : 'destructive'} dot>
-                            {stock} in stock
-                          </Badge>
+                          <div className="flex flex-col gap-1">
+                            <Badge variant={stock > 10 ? 'success' : 'destructive'} dot>
+                              {stock} in stock
+                            </Badge>
+                            {(() => {
+                              const allChips = (p.variants || []).flatMap((vr) =>
+                                parseSizeStockJson(vr.sizeStockJson).map((s) => ({ key: `${vr.id}-${s.size}`, ...s }))
+                              );
+                              return allChips.length > 0 ? (
+                                <div className="flex flex-wrap gap-0.5 max-w-[180px]">
+                                  {allChips.slice(0, 7).map((sc) => (
+                                    <span
+                                      key={sc.key}
+                                      className={`px-1 py-0 rounded text-[9px] font-mono border ${
+                                        sc.stock > 0
+                                          ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                          : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                      }`}
+                                    >
+                                      {sc.size}:{sc.stock}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : null;
+                            })()}
+                          </div>
                         </TableCell>
                         <TableCell className="text-right">
                           <DropdownMenu modal={false}>

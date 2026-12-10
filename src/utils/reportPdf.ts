@@ -3989,6 +3989,287 @@ export function exportDailySewnExcel(
   });
 }
 
+export interface ProductShopGroupShopRow {
+  customerId?: number | null;
+  shopName: string;
+  phone?: string;
+  town?: string;
+  invoiceCount: number;
+  invoiceNumbers?: string[];
+  sizeBreakdown?: Record<string, number>;
+  sizeBreakdownText?: string;
+  soldQty: number;
+  returnedQty: number;
+  netQty: number;
+  sharePercent?: number;
+  netValue: number;
+  lastPurchaseDate?: string;
+}
+
+export interface ProductShopGroup {
+  productId: number;
+  productName: string;
+  styleCode?: string;
+  category?: string;
+  totalShops: number;
+  totalInvoices: number;
+  totalSoldQty: number;
+  totalReturnedQty: number;
+  totalNetQty: number;
+  totalNetValue: number;
+  shops: ProductShopGroupShopRow[];
+}
+
+export interface ProductShopDistributionPdfOptions {
+  dateRangeLabel?: string;
+  productName?: string;
+  sizeFilter?: string;
+  generatedBy?: string;
+  filename?: string;
+}
+
+/**
+ * Generates the official corporate monochrome A4 PDF for the Product Shop Distribution report.
+ * Renders a Product-First Grouped Distribution Ledger where each product has a shaded
+ * monochrome banner followed by its shop-wise breakdown table, % share, Product Subtotal,
+ * Grand Total Summary bar, and 3-column executive sign-off footer.
+ */
+export async function generateProductShopDistributionPdf(
+  productGroups: ProductShopGroup[],
+  options: ProductShopDistributionPdfOptions = {}
+): Promise<jsPDF> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const startX = 42.5;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const rightMargin = pageWidth - startX;
+  const contentWidth = rightMargin - startX; // 510.28pt
+
+  const logoData = await loadLogoAsDataUrl();
+  const generatedTimestamp = formatReportTimestamp(new Date());
+  const dateLabel = options.dateRangeLabel || 'This Month';
+  const productLabel = options.productName || 'All Products';
+  const generatedBy = options.generatedBy || 'System Administrator';
+
+  const metaRows: Array<{ label: string; value: string; isBold?: boolean }> = [
+    { label: 'PERIOD', value: dateLabel, isBold: true },
+    {
+      label: 'PRODUCT',
+      value: options.sizeFilter && options.sizeFilter !== 'ALL' ? `${productLabel} (Size ${options.sizeFilter})` : productLabel,
+      isBold: true,
+    },
+    { label: 'GENERATED', value: generatedTimestamp },
+    { label: 'PRINTED BY', value: generatedBy },
+  ];
+
+  let curY = drawStandardReportHeader(doc, {
+    logoData,
+    reportTitle: 'PRODUCT SHOP DISTRIBUTION REPORT',
+    generatedTimestamp,
+    generatedBy,
+    startX,
+    rightMargin,
+    metaRows,
+  });
+
+  // Compute authoritative grand totals across all filtered product groups
+  const totalProducts = productGroups.length;
+  const uniqueShopKeys = new Set<string>();
+  let totalSoldQty = 0;
+  let totalReturnedQty = 0;
+  let totalNetQty = 0;
+  let totalRevenue = 0;
+
+  for (const g of productGroups) {
+    totalSoldQty += Number(g.totalSoldQty || 0);
+    totalReturnedQty += Number(g.totalReturnedQty || 0);
+    totalNetQty += Number(g.totalNetQty || 0);
+    totalRevenue += Number(g.totalNetValue || 0);
+    for (const s of g.shops || []) {
+      uniqueShopKeys.add(s.customerId ? `C:${s.customerId}` : `W:${String(s.shopName || '').toLowerCase()}`);
+    }
+  }
+  const uniqueShops = uniqueShopKeys.size;
+
+  // 4-Card Monochrome KPI Strip
+  const kpiCards = [
+    { label: 'PRODUCTS MOVED', value: `${totalProducts} Products` },
+    { label: 'SHOPS SUPPLIED', value: `${uniqueShops} Shops` },
+    { label: 'NET QTY DISPATCHED', value: `${totalNetQty.toLocaleString('en-LK')} Pcs (Sold: ${totalSoldQty})` },
+    { label: 'NET SALES VALUE', value: formatCurrency(totalRevenue) },
+  ];
+
+  const cardGap = 8;
+  const cardWidth = (contentWidth - (kpiCards.length - 1) * cardGap) / kpiCards.length;
+  const cardHeight = 36;
+
+  kpiCards.forEach((card, idx) => {
+    const cardX = startX + idx * (cardWidth + cardGap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(cardX, curY, cardWidth, cardHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(70, 70, 70);
+    doc.text(card.label, cardX + 6, curY + 12);
+
+    doc.setFontSize(8.2);
+    doc.setTextColor(0, 0, 0);
+    doc.text(card.value, cardX + 6, curY + 26, { maxWidth: cardWidth - 12 });
+  });
+
+  curY += cardHeight + 14;
+
+  // Render each Product Group as its own shaded monochrome header banner + shop table
+  productGroups.forEach((group, gIdx) => {
+    // Prevent orphaned product header at bottom of page
+    if (curY > pageHeight - 130) {
+      doc.addPage();
+      curY = 36;
+    }
+
+    const bannerHeight = 20;
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.8);
+    doc.rect(startX, curY, contentWidth, bannerHeight, 'FD');
+
+    const leftTitle = `${gIdx + 1}. ${group.productName}${group.styleCode ? ` (${group.styleCode})` : ''}`;
+    const rightSummary = `${group.totalShops} ${group.totalShops === 1 ? 'Shop' : 'Shops'}  |  Sold: ${group.totalSoldQty}  |  Ret: ${group.totalReturnedQty}  |  Net: ${group.totalNetQty} Pcs  |  ${formatCurrency(group.totalNetValue)}`;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(leftTitle, startX + 6, curY + 13, { maxWidth: 235 });
+
+    doc.setFontSize(6.8);
+    doc.text(rightSummary, rightMargin - 6, curY + 13, { align: 'right' });
+
+    curY += bannerHeight;
+
+    const shopRows = (group.shops || []).map((s, sIdx) => {
+      const invList = Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers : [];
+      const invDisplay =
+        invList.length > 3
+          ? `${invList.slice(0, 3).join(', ')} (+${invList.length - 3})`
+          : invList.join(', ') || `${s.invoiceCount || 0} Inv`;
+      const sizeText = s.sizeBreakdownText && s.sizeBreakdownText.trim() ? s.sizeBreakdownText : '-';
+      const shareStr = `${Number(s.sharePercent || 0).toFixed(1)}%`;
+
+      return [
+        String(sIdx + 1),
+        s.shopName || 'Walk-in Customer',
+        s.town || '-',
+        invDisplay,
+        sizeText,
+        String(s.soldQty || 0),
+        s.returnedQty > 0 ? String(s.returnedQty) : '-',
+        String(s.netQty || 0),
+        shareStr,
+        formatAmountNum(s.netValue || 0),
+      ];
+    });
+
+    autoTable(doc, {
+      startY: curY,
+      margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+      theme: 'plain',
+      head: [['#', 'SHOP / CUSTOMER', 'TOWN', 'INVOICES', 'SIZE BREAKDOWN', 'SOLD', 'RET', 'NET QTY', 'SHARE', 'NET VALUE (RS.)']],
+      body: shopRows,
+      foot: [
+        [
+          {
+            content: `Product Subtotal (${group.totalShops} ${group.totalShops === 1 ? 'Shop' : 'Shops'})`,
+            colSpan: 5,
+            styles: { halign: 'right', fontStyle: 'bold' },
+          },
+          { content: String(group.totalSoldQty), styles: { halign: 'center', fontStyle: 'bold' } },
+          { content: group.totalReturnedQty > 0 ? String(group.totalReturnedQty) : '0', styles: { halign: 'center', fontStyle: 'bold' } },
+          { content: String(group.totalNetQty), styles: { halign: 'center', fontStyle: 'bold' } },
+          { content: '100%', styles: { halign: 'center', fontStyle: 'bold' } },
+          { content: formatAmountNum(group.totalNetValue), styles: { halign: 'right', fontStyle: 'bold' } },
+        ],
+      ],
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [0, 0, 0],
+        fontSize: 6.2,
+        fontStyle: 'bold',
+        lineColor: [0, 0, 0],
+        lineWidth: { top: 0.4, bottom: 0.6, left: 0, right: 0 },
+        cellPadding: { top: 3.5, bottom: 3.5, left: 2.5, right: 2.5 },
+      },
+      bodyStyles: {
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
+        fontSize: 6.6,
+        lineColor: [226, 232, 240],
+        lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+        cellPadding: { top: 3.2, bottom: 3.2, left: 2.5, right: 2.5 },
+        overflow: 'linebreak',
+      },
+      footStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [0, 0, 0],
+        fontSize: 6.6,
+        fontStyle: 'bold',
+        lineColor: [0, 0, 0],
+        lineWidth: { top: 0.6, bottom: 0.8, left: 0, right: 0 },
+        cellPadding: { top: 4, bottom: 4, left: 2.5, right: 2.5 },
+      },
+      columnStyles: {
+        0: { cellWidth: 20, halign: 'center' },
+        1: { cellWidth: 104, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 48, halign: 'left' },
+        3: { cellWidth: 66, halign: 'left' },
+        4: { cellWidth: 82.28, halign: 'left' },
+        5: { cellWidth: 30, halign: 'center' },
+        6: { cellWidth: 26, halign: 'center' },
+        7: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+        8: { cellWidth: 34, halign: 'center' },
+        9: { cellWidth: 62, halign: 'right', fontStyle: 'bold' },
+      },
+      rowPageBreak: 'avoid',
+      pageBreak: 'auto',
+      showHead: 'everyPage',
+      showFoot: 'lastPage',
+    });
+
+    curY = ((doc as any).lastAutoTable?.finalY || curY + 40) + 12;
+  });
+
+  // Bold Monochrome Grand Total Summary Bar right above sign-off footer
+  if (curY > pageHeight - 115) {
+    doc.addPage();
+    curY = 36;
+  }
+  const grandBarHeight = 22;
+  doc.setFillColor(226, 232, 240);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(1);
+  doc.rect(startX, curY, contentWidth, grandBarHeight, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.4);
+  doc.setTextColor(0, 0, 0);
+  doc.text(`GRAND TOTAL SUMMARY (${totalProducts} Products • ${uniqueShops} Shops)`, startX + 6, curY + 14);
+  doc.text(
+    `Sold: ${totalSoldQty.toLocaleString('en-LK')}  |  Ret: ${totalReturnedQty.toLocaleString('en-LK')}  |  Net: ${totalNetQty.toLocaleString('en-LK')} Pcs  |  ${formatCurrency(totalRevenue)}`,
+    rightMargin - 6,
+    curY + 14,
+    { align: 'right' }
+  );
+
+  drawStandardReportFooter(doc, 'Product Shop Distribution Report', startX, rightMargin);
+
+  const dateTag = formatLocalYMD(new Date());
+  const filename = options.filename || `reliance-product-shop-distribution-${dateTag}.pdf`;
+  doc.save(filename);
+  return doc;
+}
+
 export const ReportPdf = {
   generateCustomerDuesPdf,
   filterAndNormalizeDueInvoices,
@@ -4003,6 +4284,7 @@ export const ReportPdf = {
   generateDailySewnOutputPdf,
   exportDailySewnExcel,
   generateCustomersDirectoryPdf,
+  generateProductShopDistributionPdf,
   generateFinancialAuditPdf,
   generateStatementPdf,
   drawStandardReportHeader,

@@ -66,12 +66,22 @@ import {
   MessageSquare,
   Percent,
   Eye,
+  Grid2x2,
 } from 'lucide-react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { openWhatsAppChat, generateCustomerInvoiceWhatsAppMessage } from '../utils/whatsapp';
 import { resolveImageUrl, handleImageError } from '../utils/imageUrl';
 import { ReturnSplitModal } from '../components/pos/ReturnSplitModal';
 import { SalesRepCommissionCard } from '../components/pos/SalesRepCommissionCard';
+import { SizePackPickerModal, type SizePackApplyResult, type SizePackPickerVariant } from '../components/pos/SizePackPickerModal';
+import {
+  type SizeBreakdownMap,
+  parseSizeStockJson,
+  parseSizeBreakdownJson,
+  serializeSizeBreakdownJson,
+  getVariantPriceRange,
+  sortSizeLabels,
+} from '../utils/sizeMatrix';
 
 
 interface CatalogVariant {
@@ -83,6 +93,8 @@ interface CatalogVariant {
   retailPrice: number;
   wholesalePrice: number;
   stock: number;
+  sizeStockJson?: string | null;
+  sizeStep?: number;
   product: {
     id: number;
     name: string;
@@ -117,6 +129,8 @@ interface CartItem {
   // ⭐ Return Item Mode
   isReturn?: boolean;
   returnReason?: 'UNSOLD' | 'DAMAGED';
+  // ⭐ Size-Wise Breakdown Map (e.g. { "28": 5, "30": 5, ... })
+  sizeBreakdown?: SizeBreakdownMap | null;
 }
 
 interface PosCustomer {
@@ -186,6 +200,14 @@ export const QuickInvoicePage: React.FC = () => {
   // ⭐ Inline quantity edit state with decimal support
   const [editingQtyIndex, setEditingQtyIndex] = useState<number | null>(null);
   const [tempQtyInput, setTempQtyInput] = useState<string>('');
+  const [sizePickerState, setSizePickerState] = useState<{
+    isOpen: boolean;
+    variant: SizePackPickerVariant | null;
+    initialBreakdown?: SizeBreakdownMap | null;
+    isReturnMode: boolean;
+    editCartIndex?: number | null;
+  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null });
+  const lastSizeModalClosedAtRef = useRef<number>(0);
 
 
   // Pagination state for product grid:
@@ -197,6 +219,7 @@ export const QuickInvoicePage: React.FC = () => {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('walk-in');
   const [customerPreviewOpen, setCustomerPreviewOpen] = useState<boolean>(false);
   const [clientGivenCash, setClientGivenCash] = useState<string>('');
+  const [cashManuallyEdited, setCashManuallyEdited] = useState<boolean>(false);
   const [excessMode, setExcessMode] = useState<'CHANGE' | 'SETTLE_DUE'>('CHANGE');
   // Payment methods: Cash, Card, Bank Transfer, Cheque, and Credit (default to CREDIT when no cash is tendered)
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT'>('CREDIT');
@@ -744,6 +767,9 @@ export const QuickInvoicePage: React.FC = () => {
                 discountType: itemDiscType,
                 showDiscount: lineDisc > 0 || (itemDiscInput !== '' && Number(itemDiscInput) > 0),
                 isReturn: isItemReturn,
+                sizeBreakdown: Object.keys(parseSizeBreakdownJson(i.sizeBreakdownJson ?? i.sizeBreakdown)).length > 0
+                  ? parseSizeBreakdownJson(i.sizeBreakdownJson ?? i.sizeBreakdown)
+                  : null,
               };
             })
           );
@@ -982,6 +1008,9 @@ export const QuickInvoicePage: React.FC = () => {
               discountInput: itemDiscInput,
               discountType: itemDiscType,
               showDiscount: lineDiscount > 0, // Expand discount line if pre-existing discount exists (matching editInvoiceId behavior)
+              sizeBreakdown: Object.keys(parseSizeBreakdownJson(i.sizeBreakdownJson ?? i.sizeBreakdown)).length > 0
+                ? parseSizeBreakdownJson(i.sizeBreakdownJson ?? i.sizeBreakdown)
+                : null,
             };
           });
 
@@ -1609,7 +1638,7 @@ export const QuickInvoicePage: React.FC = () => {
             }
             if (nextQty > 0) {
               const updatedDisc = calculateLineDiscount(item.unitPrice, nextQty, item.discountType, item.discountInput);
-              return { ...item, quantity: nextQty, discount: updatedDisc };
+              return { ...item, quantity: nextQty, discount: updatedDisc, sizeBreakdown: null };
             }
             return null;
           }
@@ -1617,6 +1646,106 @@ export const QuickInvoicePage: React.FC = () => {
         })
         .filter(Boolean) as CartItem[]
     );
+  };
+
+  /**
+   * Opens the Size & Pack Picker Modal from a catalog product card.
+   */
+  const handleOpenSizePickerForCatalog = (v: CatalogVariant) => {
+    const existingIdx = cart.findIndex(
+      (i) => i.variantId === v.id && (isReturnBillMode ? i.isReturn : !i.isReturn)
+    );
+    const existingItem = existingIdx >= 0 ? cart[existingIdx] : null;
+    setSizePickerState({
+      isOpen: true,
+      variant: {
+        id: v.id,
+        productName: v.product.name,
+        size: v.size,
+        color: v.color,
+        retailPrice: Number(v.retailPrice) || 0,
+        wholesalePrice: Number(v.wholesalePrice) || 0,
+        stock: Number(v.stock) || 0,
+        sizeStockJson: v.sizeStockJson || null,
+        sizeStep: v.sizeStep || 2,
+      },
+      initialBreakdown: existingItem?.sizeBreakdown || null,
+      isReturnMode: isReturnBillMode,
+      editCartIndex: existingIdx >= 0 ? existingIdx : null,
+    });
+  };
+
+  /**
+   * Opens the Size & Pack Picker Modal directly from an active cart line.
+   */
+  const handleOpenSizePickerForCart = (item: CartItem, idx: number) => {
+    const matchedCatalog = catalog.find((c) => c.id === item.variantId);
+    setSizePickerState({
+      isOpen: true,
+      variant: {
+        id: item.variantId,
+        productName: item.name,
+        size: matchedCatalog?.size ?? item.size,
+        color: matchedCatalog?.color ?? item.color,
+        retailPrice: matchedCatalog ? Number(matchedCatalog.retailPrice) : item.unitPrice,
+        wholesalePrice: matchedCatalog ? Number(matchedCatalog.wholesalePrice) : item.unitPrice,
+        stock: matchedCatalog ? Number(matchedCatalog.stock) : item.maxStock,
+        sizeStockJson: matchedCatalog?.sizeStockJson || null,
+        sizeStep: matchedCatalog?.sizeStep || 2,
+      },
+      initialBreakdown: item.sizeBreakdown || null,
+      isReturnMode: Boolean(item.isReturn || isReturnBillMode),
+      editCartIndex: idx,
+    });
+  };
+
+  /**
+   * Applies the selected size breakdown from SizePackPickerModal into the cart,
+   * automatically grouping by effective unit price when per-size prices differ.
+   */
+  const handleApplySizePack = (result: SizePackApplyResult) => {
+    const targetVariant = sizePickerState.variant;
+    if (!targetVariant || result.groups.length === 0) return;
+
+    const matchedCatalog = catalog.find((c) => c.id === targetVariant.id);
+    const isRet = sizePickerState.isReturnMode;
+    const editIdx = sizePickerState.editCartIndex;
+
+    setCart((prev) => {
+      // Remove existing line(s) for this variant/mode if we're replacing from picker
+      let next = prev.filter((item, i) => {
+        if (editIdx !== null && editIdx !== undefined && i === editIdx) return false;
+        if (editIdx === null || editIdx === undefined) {
+          return !(item.variantId === targetVariant.id && Boolean(item.isReturn) === isRet);
+        }
+        return true;
+      });
+
+      const newLines: CartItem[] = result.groups.map((grp, gIdx) => ({
+        variantId: targetVariant.id,
+        productId: matchedCatalog?.product?.id,
+        name: targetVariant.productName,
+        size: targetVariant.size || 'FREE',
+        color: targetVariant.color || 'Default',
+        selectedSize: targetVariant.size || 'FREE',
+        selectedColor: targetVariant.color || 'Default',
+        sku: matchedCatalog?.sku || '',
+        imageUrl: matchedCatalog?.product?.images?.[0]?.imageUrl,
+        unitPrice: grp.unitPrice,
+        quantity: grp.quantity,
+        maxStock: targetVariant.stock,
+        itemKey: `${targetVariant.id}_${grp.unitPrice}_${isRet ? 'RET' : 'SALE'}_${Date.now()}_${gIdx}`,
+        discount: 0,
+        discountInput: '',
+        discountType: 'FIXED',
+        showDiscount: false,
+        isReturn: isRet,
+        returnReason: isRet ? 'UNSOLD' : undefined,
+        sizeBreakdown: grp.sizeBreakdown,
+      }));
+
+      return [...next, ...newLines];
+    });
   };
 
   /**
@@ -1652,14 +1781,14 @@ export const QuickInvoicePage: React.FC = () => {
         const allowed = Math.max(1, targetItem.maxStock - otherSaleTotal);
         const updatedDisc = calculateLineDiscount(targetItem.unitPrice, allowed, targetItem.discountType, targetItem.discountInput);
         setCart((prev) =>
-          prev.map((i, idx) => (idx === itemIndex ? { ...i, quantity: allowed, discount: updatedDisc } : i))
+          prev.map((i, idx) => (idx === itemIndex ? { ...i, quantity: allowed, discount: updatedDisc, sizeBreakdown: null } : i))
         );
       } else {
         // Round to maximum 2 decimal places to avoid floating point issues
         const roundedQty = Math.round(rawVal * 100) / 100;
         const updatedDisc = calculateLineDiscount(targetItem.unitPrice, roundedQty, targetItem.discountType, targetItem.discountInput);
         setCart((prev) =>
-          prev.map((i, idx) => (idx === itemIndex ? { ...i, quantity: roundedQty, discount: updatedDisc } : i))
+          prev.map((i, idx) => (idx === itemIndex ? { ...i, quantity: roundedQty, discount: updatedDisc, sizeBreakdown: null } : i))
         );
       }
     }
@@ -1992,28 +2121,49 @@ export const QuickInvoicePage: React.FC = () => {
 
   /**
    * Cashier payment method selection:
-   * - Clicking Cash, Cheque, Card, or Bank opens the Split Payment Modal with that clicked method pre-selected.
-   * - Clicking Credit sets mode to CREDIT and clears split payments.
+   * - Clicking CASH immediately sets paymentMethod = 'CASH', clears stale splits, and
+   *   auto-fills TENDERED (CASH) with the exact current bill total without opening SplitPaymentModal.
+   * - Clicking CREDIT clears splits and cash tender.
+   * - Clicking Cheque, Card, or Bank opens the Split Payment Modal with that method pre-selected.
    */
   const handleSelectPaymentMethod = (method: 'CASH' | 'CHEQUE' | 'CARD' | 'BANK_TRANSFER' | 'CREDIT') => {
     setPaymentMethod(method);
-    if (method === 'CREDIT') {
+    if (method === 'CASH') {
       setSplitPayments([]);
+      setCashManuallyEdited(false);
+      const exactAmount = Math.abs(Number(total) || 0);
+      setClientGivenCash(exactAmount > 0 ? String(exactAmount) : '');
+    } else if (method === 'CREDIT') {
+      setSplitPayments([]);
+      setCashManuallyEdited(false);
       setClientGivenCash('');
     } else {
-      // Auto-open Split Payment Modal on method button click with clicked method pre-selected
+      // Auto-open Split Payment Modal only for non-cash/non-credit methods
       setSplitModalInitialMethod(method as SplitMethod);
       setSplitModalOpen(true);
     }
   };
 
   /**
+   * Keeps TENDERED (CASH) reactive to cart total changes while in CASH mode
+   * unless the cashier has manually entered a custom tendered amount.
+   */
+  useEffect(() => {
+    if (paymentMethod === 'CASH' && !cashManuallyEdited && splitPayments.length === 0) {
+      const exactAmount = Math.abs(Number(total) || 0);
+      setClientGivenCash(exactAmount > 0 ? String(exactAmount) : '');
+    }
+  }, [total, paymentMethod, cashManuallyEdited, splitPayments.length]);
+
+  /**
    * Cash Tendered Input Change Handler:
+   * - Marks cash as manually edited so reactive sync does not overwrite custom tender.
    * - If cash >= total and mode was CREDIT, auto-switch to CASH.
    * - If partial cash (< total) and mode was CASH, auto-switch to CREDIT.
    * - If cash is cleared and mode was CASH, return to CREDIT.
    */
   const handleClientCashChange = (val: string) => {
+    setCashManuallyEdited(val !== '');
     setClientGivenCash(val);
     const num = Number(val);
     if (val !== '' && !isNaN(num) && num > 0) {
@@ -2306,6 +2456,7 @@ export const QuickInvoicePage: React.FC = () => {
             color: i.color,
             selectedSize: i.size,
             selectedColor: i.color,
+            sizeBreakdownJson: serializeSizeBreakdownJson(i.sizeBreakdown),
           };
         }),
         subtotal: grossSubtotal,
@@ -2911,10 +3062,39 @@ export const QuickInvoicePage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Price display */}
-                    <div className="font-mono font-bold text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">
-                      Rs. {Number(currentPrice).toLocaleString()}
-                    </div>
+                    {/* Price display (supports per-size dynamic price ranges) */}
+                    {(() => {
+                      const se = parseSizeStockJson(v.sizeStockJson);
+                      const range = getVariantPriceRange(se, { wholesalePrice: v.wholesalePrice, retailPrice: v.retailPrice }, pricingMode);
+                      return (
+                        <div className="space-y-1 mt-0.5">
+                          <div className="font-mono font-bold text-[11px] text-emerald-600 dark:text-emerald-400">
+                            {range.min !== range.max
+                              ? `Rs. ${range.min.toLocaleString()} – ${range.max.toLocaleString()}`
+                              : `Rs. ${Number(currentPrice).toLocaleString()}`}
+                          </div>
+                          {se.length > 0 && (
+                            <div className="flex flex-wrap gap-0.5">
+                              {se.slice(0, 5).map((s) => (
+                                <span
+                                  key={s.size}
+                                  className={`px-1 py-0 rounded text-[8.5px] font-mono border ${
+                                    s.stock > 0
+                                      ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                      : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                  }`}
+                                >
+                                  {s.size}:{s.stock}
+                                </span>
+                              ))}
+                              {se.length > 5 && (
+                                <span className="text-[8.5px] font-mono text-slate-400">+{se.length - 5}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Bottom Row: Current Stock & Zero-Shift Animated Inline Quantity Input */}
                     <div className="flex items-center justify-between mt-auto pt-1 border-t border-slate-100 dark:border-zinc-900 min-h-[32px]">
@@ -2922,12 +3102,14 @@ export const QuickInvoicePage: React.FC = () => {
                         Stock: {v.stock}
                       </span>
 
-                      {/* Zero-Layout-Shift Inline Quantity Input */}
+                      {/* Zero-Layout-Shift Inline Quantity Input with Size/Pack Matrix Picker */}
                       <AnimatedInlineQtyInput
                         maxStock={v.stock}
                         allowUnlimited={isReturnBillMode}
                         currentQty={cartQty}
                         onApplyQty={(qty) => setVariantQuantity(v, qty)}
+                        onOpenSizePicker={() => handleOpenSizePickerForCatalog(v)}
+                        hasActiveSizeBreakdown={cart.some((ci) => ci.variantId === v.id && ci.sizeBreakdown && Object.keys(ci.sizeBreakdown).length > 0)}
                         productName={v.product.name}
                         overlayBottom={true}
                       />
@@ -3192,6 +3374,23 @@ export const QuickInvoicePage: React.FC = () => {
                             {variantDesc}
                           </p>
                         )}
+                        {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSizePickerForCart(item, idx)}
+                            className="flex flex-wrap gap-1 mt-1 text-left cursor-pointer group/pills"
+                            title="Click to edit size breakdown"
+                          >
+                            {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
+                              <span
+                                key={sz}
+                                className="px-1 py-0 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[9.5px] font-semibold group-hover/pills:border-blue-400"
+                              >
+                                {sz}:{item.sizeBreakdown![sz]}
+                              </span>
+                            ))}
+                          </button>
+                        )}
                         <div className="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center flex-wrap gap-1">
                           {editingPriceIndex === idx ? (
                             <div className="inline-flex items-center gap-1">
@@ -3291,6 +3490,23 @@ export const QuickInvoicePage: React.FC = () => {
                           title="Increase quantity"
                         >
                           <Plus className="size-3" />
+                        </button>
+
+                        {/* Size / Pack Matrix Picker Icon Button */}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSizePickerForCart(item, idx)}
+                          className={`relative size-6 rounded-md flex items-center justify-center transition-colors cursor-pointer select-none active:scale-95 border ${
+                            item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0
+                              ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-blue-50 hover:text-blue-600'
+                          }`}
+                          title="Select Sizes / Full (25) / Half (15)"
+                        >
+                          <Grid2x2 className="size-3" />
+                          {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                            <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400" />
+                          )}
                         </button>
                       </div>
 
@@ -4118,23 +4334,32 @@ export const QuickInvoicePage: React.FC = () => {
                   <UserPlus className="size-3.5" /> + Add Customer
                 </button>
               </div>
-              <SearchableSelect
-                value={selectedCustomerId}
-                onValueChange={setSelectedCustomerId}
-                options={[
-                  { value: 'walk-in', label: 'Walk-in Customer (General)' },
-                  ...customers.map((c) => {
-                    const effectiveDue = computeCustomerPreviousDue(c, isEditing, originalInvoice);
-                    return {
-                      value: String(c.id),
-                      label: `${c.name} (${c.phone})${effectiveDue > 0 ? ` · Due: Rs. ${Number(effectiveDue).toLocaleString()}` : ''}`,
-                    };
-                  }),
-                ]}
-                placeholder="Select customer..."
-                searchPlaceholder="Search by name or phone..."
-                dark={dark}
-              />
+              <div
+                onClickCapture={(e) => {
+                  if (sizePickerState.isOpen || Date.now() - lastSizeModalClosedAtRef.current < 320) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+              >
+                <SearchableSelect
+                  value={selectedCustomerId}
+                  onValueChange={setSelectedCustomerId}
+                  options={[
+                    { value: 'walk-in', label: 'Walk-in Customer (General)' },
+                    ...customers.map((c) => {
+                      const effectiveDue = computeCustomerPreviousDue(c, isEditing, originalInvoice);
+                      return {
+                        value: String(c.id),
+                        label: `${c.name} (${c.phone})${effectiveDue > 0 ? ` · Due: Rs. ${Number(effectiveDue).toLocaleString()}` : ''}`,
+                      };
+                    }),
+                  ]}
+                  placeholder="Select customer..."
+                  searchPlaceholder="Search by name or phone..."
+                  dark={dark}
+                />
+              </div>
             </div>
 
             {/* Zone 2: Middle Scrollable Workspace (flex-1 overflow-y-auto min-h-0 px-3 py-2 space-y-3) */}
@@ -4311,6 +4536,23 @@ export const QuickInvoicePage: React.FC = () => {
                               <Pencil className="size-2.5 text-slate-400" />
                             </button>
                           </div>
+                          {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSizePickerForCart(item, idx)}
+                              className="flex flex-wrap gap-1 pt-0.5 text-left cursor-pointer"
+                              title="Tap to edit size breakdown"
+                            >
+                              {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
+                                <span
+                                  key={sz}
+                                  className="px-1.5 py-0 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[10px] font-semibold"
+                                >
+                                  {sz}:{item.sizeBreakdown![sz]}
+                                </span>
+                              ))}
+                            </button>
+                          )}
                         </div>
 
                         {/* Top-Right Delete Trash Icon */}
@@ -4382,6 +4624,23 @@ export const QuickInvoicePage: React.FC = () => {
                             title="Increase quantity"
                           >
                             <Plus className="size-3" />
+                          </button>
+
+                          {/* Size / Pack Matrix Picker Icon Button (Mobile & Tablet) */}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSizePickerForCart(item, idx)}
+                            className={`relative size-7 h-7 w-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer select-none active:scale-95 border ${
+                              item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0
+                                ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border-slate-200 dark:border-zinc-700 hover:bg-blue-50 hover:text-blue-600'
+                            }`}
+                            title="Select Sizes / Full (25) / Half (15)"
+                          >
+                            <Grid2x2 className="size-3.5" />
+                            {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                              <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 border border-white dark:border-zinc-950" />
+                            )}
                           </button>
                         </div>
 
@@ -5339,6 +5598,20 @@ export const QuickInvoicePage: React.FC = () => {
           matchedCustomer={customers.find((c) => String(c.id) === String(a4ModalOrder.customerId || a4ModalOrder.customer?.id))}
         />
       )}
+
+      {/* Creative Size-Wise & Pack (Full 25 / Half 15 / Custom) Picker Modal */}
+      <SizePackPickerModal
+        isOpen={sizePickerState.isOpen}
+        onClose={() => {
+          lastSizeModalClosedAtRef.current = Date.now();
+          setSizePickerState((prev) => ({ ...prev, isOpen: false }));
+        }}
+        variant={sizePickerState.variant}
+        priceTier={pricingMode}
+        initialBreakdown={sizePickerState.initialBreakdown}
+        isReturnMode={sizePickerState.isReturnMode}
+        onApply={handleApplySizePack}
+      />
     </div>
   );
 };

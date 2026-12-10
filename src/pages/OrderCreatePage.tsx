@@ -49,10 +49,19 @@ import {
   RotateCcw,
   Pencil,
   Printer,
+  Grid2x2,
 } from 'lucide-react';
 import { openWhatsAppChat, generateSalesOrderWhatsAppMessage, generateCustomerInvoiceWhatsAppMessage } from '../utils/whatsapp';
 import { printInvoiceDirectly, print80mmThermalReceipt, getEffectivePrintFormat } from '../utils/print';
 import { A4InvoiceModal } from '../components/pos/A4InvoiceModal';
+import { SizePackPickerModal, type SizePackApplyResult, type SizePackPickerVariant } from '../components/pos/SizePackPickerModal';
+import {
+  type SizeBreakdownMap,
+  parseSizeStockJson,
+  serializeSizeBreakdownJson,
+  getVariantPriceRange,
+  sortSizeLabels,
+} from '../utils/sizeMatrix';
 import { resolveImageUrl, handleImageError } from '../utils/imageUrl';
 import { isValidSriLankanPhone, isValidSriLankanNIC } from '../utils/validators';
 
@@ -67,6 +76,8 @@ interface CatalogVariantItem {
   stock: number;
   wholesalePrice: number;
   retailPrice: number;
+  sizeStockJson?: string | null;
+  sizeStep?: number;
   imageUrl: string;
   product: {
     id?: number;
@@ -93,9 +104,10 @@ interface OrderCartItem {
   discountInput: number | '';
   discount: number;
   showDiscount?: boolean;
-  notes?: string;
   isReturn?: boolean;
   returnReason?: 'UNSOLD' | 'DAMAGED';
+  notes?: string;
+  sizeBreakdown?: SizeBreakdownMap | null;
 }
 
 interface CustomerRecord {
@@ -269,6 +281,8 @@ export const OrderCreatePage: React.FC = () => {
               stock: v.stock || 0,
               wholesalePrice: Number(v.wholesalePrice) || Number(v.retailPrice) || 0,
               retailPrice: Number(v.retailPrice) || 0,
+              sizeStockJson: v.sizeStockJson || null,
+              sizeStep: v.sizeStep || 2,
               imageUrl: img,
               product: prod,
             };
@@ -586,6 +600,112 @@ export const OrderCreatePage: React.FC = () => {
    * Set specific quantity for variant in cart directly (synchronized with AnimatedInlineQtyInput).
    * Bypasses warehouse stock upper-bound caps when Return Order mode is active.
    */
+  const [sizePickerState, setSizePickerState] = useState<{
+    isOpen: boolean;
+    variant: SizePackPickerVariant | null;
+    initialBreakdown?: SizeBreakdownMap | null;
+    isReturnMode: boolean;
+    editCartIndex?: number | null;
+  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null });
+  const lastSizeModalClosedAtRef = useRef<number>(0);
+
+  /**
+   * Opens the Size & Pack Picker Modal from a catalog product card.
+   */
+  const handleOpenSizePickerForCatalog = (v: CatalogVariantItem) => {
+    const existingIdx = cart.findIndex(
+      (i) => i.variantId === v.id && (isReturnOrderMode ? i.isReturn : !i.isReturn)
+    );
+    const existingItem = existingIdx >= 0 ? cart[existingIdx] : null;
+    setSizePickerState({
+      isOpen: true,
+      variant: {
+        id: v.id,
+        productName: v.productName,
+        size: v.size,
+        color: v.color,
+        retailPrice: Number(v.retailPrice) || 0,
+        wholesalePrice: Number(v.wholesalePrice) || 0,
+        stock: Number(v.stock) || 0,
+        sizeStockJson: v.sizeStockJson || null,
+        sizeStep: v.sizeStep || 2,
+      },
+      initialBreakdown: existingItem?.sizeBreakdown || null,
+      isReturnMode: isReturnOrderMode,
+      editCartIndex: existingIdx >= 0 ? existingIdx : null,
+    });
+  };
+
+  /**
+   * Opens the Size & Pack Picker Modal directly from an order cart line.
+   */
+  const handleOpenSizePickerForCart = (item: OrderCartItem, idx: number) => {
+    const matchedCatalog = catalogVariants.find((c) => c.id === item.variantId);
+    setSizePickerState({
+      isOpen: true,
+      variant: {
+        id: item.variantId,
+        productName: item.productName,
+        size: matchedCatalog?.size ?? item.size,
+        color: matchedCatalog?.color ?? item.color,
+        retailPrice: matchedCatalog ? Number(matchedCatalog.retailPrice) : item.unitPrice,
+        wholesalePrice: matchedCatalog ? Number(matchedCatalog.wholesalePrice) : item.unitPrice,
+        stock: matchedCatalog ? Number(matchedCatalog.stock) : item.maxStock,
+        sizeStockJson: matchedCatalog?.sizeStockJson || null,
+        sizeStep: matchedCatalog?.sizeStep || 2,
+      },
+      initialBreakdown: item.sizeBreakdown || null,
+      isReturnMode: Boolean(item.isReturn || isReturnOrderMode),
+      editCartIndex: idx,
+    });
+  };
+
+  /**
+   * Applies the selected size breakdown from SizePackPickerModal into the presales cart,
+   * automatically grouping by effective unit price when per-size prices differ.
+   */
+  const handleApplySizePack = (result: SizePackApplyResult) => {
+    const targetVariant = sizePickerState.variant;
+    if (!targetVariant || result.groups.length === 0) return;
+
+    const matchedCatalog = catalogVariants.find((c) => c.id === targetVariant.id);
+    const isRet = sizePickerState.isReturnMode;
+    const editIdx = sizePickerState.editCartIndex;
+
+    setCart((prev) => {
+      const next = prev.filter((item, i) => {
+        if (editIdx !== null && editIdx !== undefined && i === editIdx) return false;
+        if (editIdx === null || editIdx === undefined) {
+          return !(item.variantId === targetVariant.id && Boolean(item.isReturn) === isRet);
+        }
+        return true;
+      });
+
+      const newLines: OrderCartItem[] = result.groups.map((grp) => ({
+        variantId: targetVariant.id,
+        productId: matchedCatalog?.productId,
+        productName: targetVariant.productName,
+        variantName: `${targetVariant.size || 'FREE'} / ${targetVariant.color || 'Default'}`,
+        size: targetVariant.size || 'FREE',
+        color: targetVariant.color || 'Default',
+        sku: matchedCatalog?.sku || '',
+        imageUrl: matchedCatalog?.imageUrl || '',
+        unitPrice: grp.unitPrice,
+        quantity: grp.quantity,
+        maxStock: targetVariant.stock,
+        discountType: 'FIXED',
+        discountInput: '',
+        discount: 0,
+        showDiscount: false,
+        isReturn: isRet,
+        returnReason: isRet ? 'UNSOLD' : undefined,
+        sizeBreakdown: grp.sizeBreakdown,
+      }));
+
+      return [...next, ...newLines];
+    });
+  };
+
   const setVariantQuantity = (variant: CatalogVariantItem, targetQty: number) => {
     if (targetQty <= 0) {
       setCart((prev) => prev.filter((i) => !(i.variantId === variant.id && (isReturnOrderMode ? i.isReturn : !i.isReturn))));
@@ -1318,6 +1438,7 @@ export const OrderCreatePage: React.FC = () => {
           ? -(Number(item.quantity) * Number(item.unitPrice))
           : Math.max(0, Number(item.quantity) * Number(item.unitPrice) - (Number(item.discount) || 0)),
         notes: item.notes || undefined,
+        sizeBreakdownJson: serializeSizeBreakdownJson(item.sizeBreakdown),
       })),
     };
 
@@ -1431,6 +1552,7 @@ export const OrderCreatePage: React.FC = () => {
             discount: item.isReturn ? lineTotalReclaimedDisc : lineItemDisc,
             discountType: item.discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
             discountValue: Number(item.discountInput) || 0,
+            sizeBreakdownJson: serializeSizeBreakdownJson(item.sizeBreakdown),
             totalPrice: item.isReturn
               ? -netReturnLine
               : Math.max(0, lineGross - lineItemDisc),
@@ -1481,6 +1603,7 @@ export const OrderCreatePage: React.FC = () => {
                 : Math.max(0, lineGross - lineItemDisc),
               isReturn: Boolean(item.isReturn),
               returnReason: item.isReturn ? (item.returnReason || 'UNSOLD') : undefined,
+              sizeBreakdownJson: serializeSizeBreakdownJson(item.sizeBreakdown),
             };
           }),
         };
@@ -1738,7 +1861,15 @@ export const OrderCreatePage: React.FC = () => {
 
           {customerMode === 'registered' ? (
             <div className="flex items-center gap-1.5">
-              <div className="flex-1 min-w-0">
+              <div
+                className="flex-1 min-w-0"
+                onClickCapture={(e) => {
+                  if (sizePickerState.isOpen || Date.now() - lastSizeModalClosedAtRef.current < 320) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+              >
                 <SearchableSelect
                   value={String(selectedCustomerId || '')}
                   onValueChange={(val) => setSelectedCustomerId(val ? Number(val) : '')}
@@ -1876,6 +2007,23 @@ export const OrderCreatePage: React.FC = () => {
                       </button>
                     )}
                   </div>
+                  {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSizePickerForCart(item, idx)}
+                      className="flex flex-wrap gap-1 pt-0.5 text-left cursor-pointer"
+                      title="Tap to edit size breakdown"
+                    >
+                      {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
+                        <span
+                          key={sz}
+                          className="px-1.5 py-0 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[10px] font-semibold"
+                        >
+                          {sz}:{item.sizeBreakdown![sz]}
+                        </span>
+                      ))}
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -1946,6 +2094,23 @@ export const OrderCreatePage: React.FC = () => {
                     title="Increase quantity"
                   >
                     <Plus className="size-3" />
+                  </button>
+
+                  {/* Size / Pack Matrix Picker Icon Button */}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSizePickerForCart(item, idx)}
+                    className={`relative size-7 h-7 w-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer select-none active:scale-95 border ${
+                      item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0
+                        ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                        : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border-slate-200 dark:border-zinc-700 hover:bg-blue-50 hover:text-blue-600'
+                    }`}
+                    title="Select Sizes / Full (25) / Half (15)"
+                  >
+                    <Grid2x2 className="size-3.5" />
+                    {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 border border-white dark:border-zinc-950" />
+                    )}
                   </button>
                 </div>
 
@@ -2635,10 +2800,39 @@ export const OrderCreatePage: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Wholesale Rate */}
-                    <div className="font-mono font-bold text-[11px] text-indigo-600 dark:text-indigo-400 mt-0.5">
-                      Rs. {Number(v.wholesalePrice).toLocaleString()}
-                    </div>
+                    {/* Wholesale Rate (supports per-size dynamic price ranges) */}
+                    {(() => {
+                      const se = parseSizeStockJson(v.sizeStockJson);
+                      const range = getVariantPriceRange(se, { wholesalePrice: v.wholesalePrice, retailPrice: v.retailPrice }, 'WHOLESALE');
+                      return (
+                        <div className="space-y-1 mt-0.5">
+                          <div className="font-mono font-bold text-[11px] text-indigo-600 dark:text-indigo-400">
+                            {range.min !== range.max
+                              ? `Rs. ${range.min.toLocaleString()} – ${range.max.toLocaleString()}`
+                              : `Rs. ${Number(v.wholesalePrice).toLocaleString()}`}
+                          </div>
+                          {se.length > 0 && (
+                            <div className="flex flex-wrap gap-0.5">
+                              {se.slice(0, 5).map((s) => (
+                                <span
+                                  key={s.size}
+                                  className={`px-1 py-0 rounded text-[8.5px] font-mono border ${
+                                    s.stock > 0
+                                      ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                      : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                  }`}
+                                >
+                                  {s.size}:{s.stock}
+                                </span>
+                              ))}
+                              {se.length > 5 && (
+                                <span className="text-[8.5px] font-mono text-slate-400">+{se.length - 5}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Bottom Row: Real-time Stock Count & Zero-Shift Animated Inline Quantity Input */}
                     <div className="flex items-center justify-between mt-auto pt-1 border-t border-slate-100 dark:border-zinc-900 min-h-[32px]">
@@ -2651,6 +2845,8 @@ export const OrderCreatePage: React.FC = () => {
                         allowUnlimited={isReturnOrderMode}
                         currentQty={cartQty}
                         onApplyQty={(qty) => setVariantQuantity(v, qty)}
+                        onOpenSizePicker={() => handleOpenSizePickerForCatalog(v)}
+                        hasActiveSizeBreakdown={cart.some((ci) => ci.variantId === v.id && ci.sizeBreakdown && Object.keys(ci.sizeBreakdown).length > 0)}
                         productName={v.productName}
                         overlayBottom={true}
                       />
@@ -3088,6 +3284,20 @@ export const OrderCreatePage: React.FC = () => {
           matchedCustomer={customers.find((c) => String(c.id) === String(a4ModalOrder.customerId || a4ModalOrder.customer?.id))}
         />
       )}
+
+      {/* Creative Size-Wise & Pack (Full 25 / Half 15 / Custom) Picker Modal */}
+      <SizePackPickerModal
+        isOpen={sizePickerState.isOpen}
+        onClose={() => {
+          lastSizeModalClosedAtRef.current = Date.now();
+          setSizePickerState((prev) => ({ ...prev, isOpen: false }));
+        }}
+        variant={sizePickerState.variant}
+        priceTier="WHOLESALE"
+        initialBreakdown={sizePickerState.initialBreakdown}
+        isReturnMode={sizePickerState.isReturnMode}
+        onApply={handleApplySizePack}
+      />
     </div>
   );
 };

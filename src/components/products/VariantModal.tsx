@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ImageIcon, Check, RefreshCw, UploadCloud, AlertTriangle, Info } from 'lucide-react';
+import { X, ImageIcon, Check, RefreshCw, UploadCloud, AlertTriangle, Info, Layers, Plus, Sparkles, DollarSign } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { SizeCombobox } from './SizeCombobox';
@@ -8,6 +8,14 @@ import { ColorCombobox } from './ColorCombobox';
 import type { VariantItem } from '../../types/product';
 import { sanitizePrice, calculateAdjustedStock } from '../../utils/validators';
 import { resolveImageUrl, normalizeImageUrl, isGoogleDriveUrl, handleImageError } from '../../utils/imageUrl';
+import {
+  type SizeStockEntry,
+  expandSizeRange,
+  parseSizeStockJson,
+  serializeSizeStockJson,
+  sumSizeStocks,
+  sortSizeLabels,
+} from '../../utils/sizeMatrix';
 
 interface VariantModalProps {
   isOpen: boolean;
@@ -42,11 +50,42 @@ export const VariantModal: React.FC<VariantModalProps> = ({
   const [urlInput, setUrlInput] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
 
+  // Size-Wise Stock & Per-Size Dynamic Pricing Matrix state
+  const [sizeEntries, setSizeEntries] = useState<SizeStockEntry[]>([]);
+  const [sizeStep, setSizeStep] = useState<number>(2);
+  const [showPerSizePrices, setShowPerSizePrices] = useState<boolean>(false);
+  const [rangeFrom, setRangeFrom] = useState<string>('28');
+  const [rangeTo, setRangeTo] = useState<string>('36');
+  const [setAllInput, setSetAllInput] = useState<string>('');
+  const [distributeTotalInput, setDistributeTotalInput] = useState<string>('');
+  const [newSizeInput, setNewSizeInput] = useState<string>('');
+
   useEffect(() => {
     if (variant) {
       setStockAdjustment('');
       setStockError(null);
       setUrlInput('');
+      const parsedEntries = parseSizeStockJson(variant.sizeStockJson);
+      setSizeEntries(parsedEntries);
+      setSizeStep(variant.sizeStep && variant.sizeStep >= 1 ? variant.sizeStep : 2);
+      setShowPerSizePrices(
+        parsedEntries.some(
+          (e) =>
+            (e.wholesalePrice !== null && e.wholesalePrice !== undefined && e.wholesalePrice > 0) ||
+            (e.retailPrice !== null && e.retailPrice !== undefined && e.retailPrice > 0)
+        )
+      );
+      setSetAllInput('');
+      setDistributeTotalInput('');
+      setNewSizeInput('');
+
+      // Pre-fill range inputs if size is hyphenated like "28-40"
+      const rangeMatch = String(variant.size || '').trim().match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+      if (rangeMatch) {
+        setRangeFrom(rangeMatch[1]);
+        setRangeTo(rangeMatch[2]);
+      }
+
       // Database ID සහ Numeric අගයන් sanitize කර තහවුරු කර ගැනීම
       setFormData({
         ...variant,
@@ -55,7 +94,11 @@ export const VariantModal: React.FC<VariantModalProps> = ({
         wholesalePrice: sanitizePrice(variant.wholesalePrice),
         retailPrice: sanitizePrice(variant.retailPrice),
         comparePrice: variant.comparePrice ? sanitizePrice(variant.comparePrice) : 0,
-        stock: Math.max(0, parseInt(String(variant.stock || 0), 10) || 0),
+        stock: parsedEntries.length > 0
+          ? sumSizeStocks(parsedEntries)
+          : Math.max(0, parseInt(String(variant.stock || 0), 10) || 0),
+        sizeStockJson: variant.sizeStockJson || null,
+        sizeStep: variant.sizeStep || 2,
       });
     }
   }, [variant]);
@@ -76,6 +119,90 @@ export const VariantModal: React.FC<VariantModalProps> = ({
 
   const updateField = (field: keyof VariantItem, value: any) => {
     setFormData(prev => (prev ? { ...prev, [field]: value } : null));
+  };
+
+  /**
+   * Synchronizes `sizeEntries` with `formData.stock` and `formData.sizeStockJson`
+   * so total variant stock always equals the sum of per-size stocks.
+   */
+  const syncSizeEntries = (nextEntries: SizeStockEntry[]) => {
+    setSizeEntries(nextEntries);
+    const total = sumSizeStocks(nextEntries);
+    const serialized = serializeSizeStockJson(nextEntries);
+    setFormData(prev => (prev ? {
+      ...prev,
+      stock: nextEntries.length > 0 ? total : prev.stock,
+      sizeStockJson: serialized,
+      sizeStep,
+    } : null));
+  };
+
+  /**
+   * Generates even-step sizes from a range (e.g. 28-40 step 2) or legacy size label,
+   * optionally distributing existing stock evenly across generated sizes.
+   */
+  const handleGenerateSizeMatrix = (labelOverride?: string, distributeExistingStock = false) => {
+    const label = labelOverride ?? `${rangeFrom.trim()}-${rangeTo.trim()}`;
+    const expanded = expandSizeRange(label, sizeStep);
+    if (expanded.length === 0) return;
+
+    const existingMap = new Map(sizeEntries.map(e => [e.size, e]));
+    const currentTotal = Math.max(0, Number(formData?.stock || 0));
+    const baseEach = distributeExistingStock && currentTotal > 0 ? Math.floor(currentTotal / expanded.length) : 0;
+    let rem = distributeExistingStock && currentTotal > 0 ? currentTotal % expanded.length : 0;
+
+    const nextEntries: SizeStockEntry[] = expanded.map((sz) => {
+      const prev = existingMap.get(sz);
+      let stockVal = prev ? prev.stock : 0;
+      if (distributeExistingStock && !prev) {
+        stockVal = baseEach + (rem > 0 ? 1 : 0);
+        if (rem > 0) rem--;
+      }
+      return {
+        size: sz,
+        stock: stockVal,
+        wholesalePrice: prev?.wholesalePrice ?? null,
+        retailPrice: prev?.retailPrice ?? null,
+        costPrice: prev?.costPrice ?? null,
+      };
+    });
+
+    if (!labelOverride && formData) {
+      updateField('size', `${rangeFrom.trim()}-${rangeTo.trim()}`);
+    }
+    syncSizeEntries(nextEntries);
+  };
+
+  const handleSetAllSizeStock = () => {
+    const val = Math.max(0, parseInt(setAllInput, 10) || 0);
+    if (sizeEntries.length === 0) return;
+    syncSizeEntries(sizeEntries.map(e => ({ ...e, stock: val })));
+  };
+
+  const handleDistributeTotalStock = () => {
+    const total = Math.max(0, parseInt(distributeTotalInput, 10) || 0);
+    if (sizeEntries.length === 0) return;
+    const base = Math.floor(total / sizeEntries.length);
+    let rem = total % sizeEntries.length;
+    syncSizeEntries(sizeEntries.map(e => {
+      const add = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      return { ...e, stock: add };
+    }));
+  };
+
+  const handleAddSingleSize = () => {
+    const trimmed = newSizeInput.trim();
+    if (!trimmed) return;
+    if (sizeEntries.some(e => e.size.toLowerCase() === trimmed.toLowerCase())) {
+      setNewSizeInput('');
+      return;
+    }
+    const next = [...sizeEntries, { size: trimmed, stock: 0, wholesalePrice: null, retailPrice: null, costPrice: null }];
+    const order = sortSizeLabels(next.map(e => e.size));
+    const sorted = order.map(sz => next.find(e => e.size === sz)!);
+    setNewSizeInput('');
+    syncSizeEntries(sorted);
   };
 
   const handleApplyUrl = (inputUrl: string) => {
@@ -110,7 +237,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
         }
       }}
     >
-      <div className="bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-200">
+      <div className="bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
         
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 dark:border-zinc-800/80">
@@ -131,8 +258,8 @@ export const VariantModal: React.FC<VariantModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Form Container - Changed to div to prevent bubbling to outer product form */}
-        <div className="p-5 space-y-4">
+        {/* Modal Form Container - Scrollable for mobile/tablet & rich size matrix */}
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           {/* Creative Identity Matrix: Left Large Image Card + Right Form Grid (Size, Color, SKU, Barcode) */}
           <div className="flex items-stretch gap-3.5">
             {/* Left Column: Large Image Card (Heights matching right fields perfectly) */}
@@ -424,69 +551,300 @@ export const VariantModal: React.FC<VariantModalProps> = ({
             );
           })()}
 
-          {/* Stock Display & Adjustment Matrix */}
-          <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
-              {/* Current / Base Stock (Editable, non-mandatory, defaults to 0, min 0) */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-700 dark:text-zinc-300 block mb-1">
-                  Stock Units (Optional)
-                </label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={formData.stock === 0 ? '' : (formData.stock ?? '')}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    const parsed = raw === '' ? 0 : Math.max(0, parseInt(raw, 10) || 0);
-                    updateField('stock', parsed);
-                    if (stockAdjustment) {
-                      const res = calculateAdjustedStock(parsed, stockAdjustment);
-                      setStockError(res.isValid ? null : res.error || 'Invalid stock calculation');
-                    }
-                  }}
-                  placeholder="0"
-                  className="h-8 font-bold text-center text-xs bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100"
-                />
-              </div>
-
-              {/* Adjust Stock Input (+10 or -5) */}
-              <div>
-                <label className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 block mb-1">
-                  Adjust Stock (+ / -)
-                </label>
-                <Input
-                  type="text"
-                  placeholder="+10 OR -5"
-                  value={stockAdjustment}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (/^[+-]?\d*$/.test(val)) {
-                      setStockAdjustment(val);
-                      const res = calculateAdjustedStock(formData.stock, val);
-                      setStockError(res.isValid ? null : res.error || 'Invalid stock calculation');
-                    }
-                  }}
-                  className={`h-8 font-mono text-center text-xs ${
-                    stockError ? 'border-rose-500 focus-visible:ring-rose-500' : 'border-indigo-200 dark:border-indigo-900/60'
-                  }`}
-                />
-              </div>
-
-              {/* New Total Stock Preview */}
-              <div>
-                <label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block mb-1">
-                  New Total Stock
-                </label>
-                <div className="h-8 px-2 flex items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/50 font-bold font-mono text-xs text-slate-800 dark:text-zinc-200">
-                  {calculateAdjustedStock(formData.stock, stockAdjustment).finalStock}
+          {/* Stock Display & Adjustment Matrix (or Size-Wise Stock & Per-Size Pricing Matrix) */}
+          <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-3">
+            {/* Even-Step Size Range Generator & Legacy Split Bar */}
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 p-2.5 sm:p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-[11px] font-bold text-slate-800 dark:text-zinc-200">
+                    Size-Wise Stock &amp; Per-Size Pricing Matrix
+                  </span>
                 </div>
+                {sizeEntries.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                    Total: {sumSizeStocks(sizeEntries)} pcs across {sizeEntries.length} sizes
+                  </span>
+                )}
               </div>
+
+              {/* Legacy one-click split button when variant has a range size (e.g. 28-36) but sizeStockJson is not yet initialized */}
+              {sizeEntries.length === 0 && expandSizeRange(formData.size, sizeStep).length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
+                  <span className="text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+                    Detected size range <strong className="font-mono">{formData.size}</strong> ({expandSizeRange(formData.size, sizeStep).join(', ')})
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleGenerateSizeMatrix(formData.size, true)}
+                    className="h-7 text-[11px] gap-1 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                  >
+                    <Sparkles className="size-3" />
+                    Split into Size-Wise Stock ({expandSizeRange(formData.size, sizeStep).join(', ')})
+                  </Button>
+                </div>
+              )}
+
+              {/* Range Generator Controls: From -> To + Step */}
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="w-16">
+                  <label className="text-[9px] font-semibold text-slate-500 dark:text-zinc-400 block mb-0.5">From</label>
+                  <Input
+                    value={rangeFrom}
+                    onChange={e => setRangeFrom(e.target.value)}
+                    placeholder="28"
+                    className="h-7 text-xs font-mono text-center"
+                  />
+                </div>
+                <span className="text-slate-400 text-xs pb-1.5">→</span>
+                <div className="w-16">
+                  <label className="text-[9px] font-semibold text-slate-500 dark:text-zinc-400 block mb-0.5">To</label>
+                  <Input
+                    value={rangeTo}
+                    onChange={e => setRangeTo(e.target.value)}
+                    placeholder="40"
+                    className="h-7 text-xs font-mono text-center"
+                  />
+                </div>
+                <div className="w-14">
+                  <label className="text-[9px] font-semibold text-slate-500 dark:text-zinc-400 block mb-0.5">Step</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={sizeStep}
+                    onChange={e => setSizeStep(Math.max(1, parseInt(e.target.value, 10) || 2))}
+                    className="h-7 text-xs font-mono text-center"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleGenerateSizeMatrix(undefined, sizeEntries.length === 0)}
+                  className="h-7 text-[11px] px-2.5 cursor-pointer"
+                >
+                  Generate Sizes
+                </Button>
+
+                {sizeEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPerSizePrices(p => !p)}
+                    className={`ml-auto h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                      showPerSizePrices
+                        ? 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700 dark:text-amber-300'
+                        : 'bg-white border-slate-200 text-slate-600 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    <DollarSign className="size-3" />
+                    Custom Price per Size
+                  </button>
+                )}
+              </div>
+
+              {/* Quick Action Bar + Size Cards Grid */}
+              {sizeEntries.length > 0 && (
+                <div className="space-y-2.5 pt-1.5 border-t border-slate-200/70 dark:border-zinc-800">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <Input
+                        type="number"
+                        min={0}
+                        value={setAllInput}
+                        onChange={e => setSetAllInput(e.target.value)}
+                        placeholder="Qty"
+                        className="h-7 w-14 text-xs font-mono text-center"
+                      />
+                      <Button type="button" size="sm" variant="outline" onClick={handleSetAllSizeStock} className="h-7 text-[10px] px-2 cursor-pointer">
+                        Set All
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <Input
+                        type="number"
+                        min={0}
+                        value={distributeTotalInput}
+                        onChange={e => setDistributeTotalInput(e.target.value)}
+                        placeholder="Total"
+                        className="h-7 w-16 text-xs font-mono text-center"
+                      />
+                      <Button type="button" size="sm" variant="outline" onClick={handleDistributeTotalStock} className="h-7 text-[10px] px-2 cursor-pointer">
+                        Distribute
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1 ml-auto">
+                      <Input
+                        value={newSizeInput}
+                        onChange={e => setNewSizeInput(e.target.value)}
+                        placeholder="Size (e.g. 42)"
+                        className="h-7 w-24 text-xs font-mono"
+                      />
+                      <Button type="button" size="sm" variant="outline" onClick={handleAddSingleSize} className="h-7 text-[10px] px-2 gap-0.5 cursor-pointer">
+                        <Plus className="size-3" /> Add
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Interactive Size Cards Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                    {sizeEntries.map((entry, idx) => {
+                      const hasStock = entry.stock > 0;
+                      return (
+                        <div
+                          key={entry.size}
+                          className={`rounded-xl border p-2 space-y-1.5 transition-colors ${
+                            hasStock
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/60'
+                              : 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 font-mono text-[11px] font-bold text-slate-800 dark:text-zinc-100">
+                              {entry.size}
+                            </span>
+                            {sizeEntries.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => syncSizeEntries(sizeEntries.filter((_, i) => i !== idx))}
+                                className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer"
+                                title={`Remove size ${entry.size}`}
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="text-[9px] font-semibold text-slate-500 dark:text-zinc-400 block">Stock</label>
+                            <Input
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={entry.stock === 0 ? '' : entry.stock}
+                              onChange={e => {
+                                const val = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0);
+                                const next = sizeEntries.map((item, i) => (i === idx ? { ...item, stock: val } : item));
+                                syncSizeEntries(next);
+                              }}
+                              placeholder="0"
+                              className={`h-7 text-center font-mono text-xs font-bold ${
+                                hasStock ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            />
+                          </div>
+
+                          {showPerSizePrices && (
+                            <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-200/60 dark:border-zinc-800">
+                              <div>
+                                <label className="text-[8px] font-bold text-amber-600 block">W.Sale</label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  value={entry.wholesalePrice ?? ''}
+                                  onChange={e => {
+                                    const raw = e.target.value;
+                                    const val = raw === '' ? null : Math.max(0, Number(raw) || 0);
+                                    const next = sizeEntries.map((item, i) => (i === idx ? { ...item, wholesalePrice: val } : item));
+                                    syncSizeEntries(next);
+                                  }}
+                                  placeholder={`${formData.wholesalePrice || 0}`}
+                                  className="h-6 px-1 text-[10px] font-mono text-right"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[8px] font-bold text-emerald-600 block">Retail</label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  value={entry.retailPrice ?? ''}
+                                  onChange={e => {
+                                    const raw = e.target.value;
+                                    const val = raw === '' ? null : Math.max(0, Number(raw) || 0);
+                                    const next = sizeEntries.map((item, i) => (i === idx ? { ...item, retailPrice: val } : item));
+                                    syncSizeEntries(next);
+                                  }}
+                                  placeholder={`${formData.retailPrice || 0}`}
+                                  className="h-6 px-1 text-[10px] font-mono text-right"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
+            {sizeEntries.length === 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
+                {/* Current / Base Stock (Editable, non-mandatory, defaults to 0, min 0) */}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-700 dark:text-zinc-300 block mb-1">
+                    Stock Units (Optional)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={formData.stock === 0 ? '' : (formData.stock ?? '')}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const parsed = raw === '' ? 0 : Math.max(0, parseInt(raw, 10) || 0);
+                      updateField('stock', parsed);
+                      if (stockAdjustment) {
+                        const res = calculateAdjustedStock(parsed, stockAdjustment);
+                        setStockError(res.isValid ? null : res.error || 'Invalid stock calculation');
+                      }
+                    }}
+                    placeholder="0"
+                    className="h-8 font-bold text-center text-xs bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100"
+                  />
+                </div>
+
+                {/* Adjust Stock Input (+10 or -5) */}
+                <div>
+                  <label className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 block mb-1">
+                    Adjust Stock (+ / -)
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="+10 OR -5"
+                    value={stockAdjustment}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (/^[+-]?\d*$/.test(val)) {
+                        setStockAdjustment(val);
+                        const res = calculateAdjustedStock(formData.stock, val);
+                        setStockError(res.isValid ? null : res.error || 'Invalid stock calculation');
+                      }
+                    }}
+                    className={`h-8 font-mono text-center text-xs ${
+                      stockError ? 'border-rose-500 focus-visible:ring-rose-500' : 'border-indigo-200 dark:border-indigo-900/60'
+                    }`}
+                  />
+                </div>
+
+                {/* New Total Stock Preview */}
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block mb-1">
+                    New Total Stock
+                  </label>
+                  <div className="h-8 px-2 flex items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/50 font-bold font-mono text-xs text-slate-800 dark:text-zinc-200">
+                    {calculateAdjustedStock(formData.stock, stockAdjustment).finalStock}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Negative Stock Validation Error Alert */}
-            {stockError && (
+            {stockError && sizeEntries.length === 0 && (
               <p className="text-[11px] font-medium text-rose-500 mt-1.5 animate-in fade-in-0">
                 ⚠️ {stockError}
               </p>
@@ -519,8 +877,11 @@ export const VariantModal: React.FC<VariantModalProps> = ({
                     e.stopPropagation();
                     if (!formData) return;
 
-                    const baseStock = formData.stock !== undefined && formData.stock !== null && !isNaN(Number(formData.stock)) ? Math.max(0, Number(formData.stock)) : 0;
-                    const stockCalc = stockAdjustment.trim() ? calculateAdjustedStock(baseStock, stockAdjustment) : { finalStock: baseStock, isValid: true };
+                    const hasSizeMatrix = sizeEntries.length > 0;
+                    const baseStock = hasSizeMatrix
+                      ? sumSizeStocks(sizeEntries)
+                      : (formData.stock !== undefined && formData.stock !== null && !isNaN(Number(formData.stock)) ? Math.max(0, Number(formData.stock)) : 0);
+                    const stockCalc = !hasSizeMatrix && stockAdjustment.trim() ? calculateAdjustedStock(baseStock, stockAdjustment) : { finalStock: baseStock, isValid: true };
                     if (!stockCalc.isValid) {
                       setStockError(stockCalc.error || 'Invalid stock calculation');
                       return;
@@ -537,6 +898,8 @@ export const VariantModal: React.FC<VariantModalProps> = ({
                       retailPrice: sanitizePrice(formData.retailPrice),
                       comparePrice: formData.comparePrice ? sanitizePrice(formData.comparePrice) : 0,
                       stock: Math.max(0, Number(stockCalc.finalStock) || 0),
+                      sizeStockJson: hasSizeMatrix ? serializeSizeStockJson(sizeEntries) : null,
+                      sizeStep,
                     };
 
                     onSave(sanitizedVariant);

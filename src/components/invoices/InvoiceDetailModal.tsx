@@ -13,6 +13,7 @@ import { Input } from '../ui/input';
 import { DatePicker } from '../ui/date-picker';
 import { toast } from 'react-toastify';
 import { print80mmThermalReceipt, printConsolidatedChequeReceipt80mm } from '../../utils/print';
+import { parseSizeBreakdownJson, formatSizeBreakdownCompact } from '../../utils/sizeMatrix';
 import { put, post } from '../../lib/api';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { CustomerPreviewModal } from '../customers/CustomerPreviewModal';
@@ -728,6 +729,14 @@ const InvoiceDetailModalContent: React.FC<InvoiceDetailModalProps & { invoice: I
                                   {varInfo && <span>{varInfo}</span>}
                                 </div>
                               )}
+                              {(() => {
+                                const bd = formatSizeBreakdownCompact(parseSizeBreakdownJson(item.sizeBreakdownJson ?? item.sizeBreakdown), true);
+                                return bd ? (
+                                  <div className="text-[10px] font-mono text-blue-700 dark:text-blue-300">
+                                    Breakdown: {bd}
+                                  </div>
+                                ) : null;
+                              })()}
 
                               <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/60 dark:border-zinc-800/60 font-mono">
                                 <span className="text-slate-500">
@@ -770,7 +779,15 @@ const InvoiceDetailModalContent: React.FC<InvoiceDetailModalProps & { invoice: I
                               return (
                                 <tr key={`purchased-row-${i}`} className="hover:bg-slate-50/50 dark:hover:bg-zinc-800/40">
                                   <td className="p-3 font-sans font-semibold text-slate-800 dark:text-zinc-200">
-                                    {prodName}
+                                    <div>{prodName}</div>
+                                    {(() => {
+                                      const bd = formatSizeBreakdownCompact(parseSizeBreakdownJson(item.sizeBreakdownJson ?? item.sizeBreakdown), true);
+                                      return bd ? (
+                                        <div className="text-[10px] font-mono font-normal text-blue-700 dark:text-blue-300 mt-0.5">
+                                          Breakdown: {bd}
+                                        </div>
+                                      ) : null;
+                                    })()}
                                   </td>
                                   <td className="p-3 text-slate-500 text-[11px]">
                                     {sku || varInfo ? `${sku ? `[${sku}] ` : ''}${varInfo}` : '-'}
@@ -844,6 +861,14 @@ const InvoiceDetailModalContent: React.FC<InvoiceDetailModalProps & { invoice: I
                                   {varInfo && <span>{varInfo}</span>}
                                 </div>
                               )}
+                              {(() => {
+                                const bd = formatSizeBreakdownCompact(parseSizeBreakdownJson(item.sizeBreakdownJson ?? item.sizeBreakdown), true);
+                                return bd ? (
+                                  <div className="text-[10px] font-mono text-blue-700 dark:text-blue-300">
+                                    Breakdown: {bd}
+                                  </div>
+                                ) : null;
+                              })()}
 
                               <div className="flex items-center justify-between text-xs pt-1 border-t border-rose-200/60 dark:border-rose-900/40 font-mono">
                                 <span className="text-rose-600/80 dark:text-rose-400/80">

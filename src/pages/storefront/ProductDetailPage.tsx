@@ -4,6 +4,15 @@ import { get } from '../../lib/api';
 import type { ProductItem, ProductVariant } from '../../types/product';
 import { formatCurrency, getProductImageUrl, FALLBACK_IMAGE, handleImageError } from '../../lib/utils';
 import { openProductWhatsAppInquiry } from '../../utils/whatsapp';
+import {
+  type SizeStockEntry,
+  parseSizeStockJson,
+  expandSizeRange,
+  resolveEffectiveSizePrice,
+  sortSizeLabels,
+  expandColorList,
+  resolveColorHex,
+} from '../../utils/sizeMatrix';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePriceTier } from '../../utils/priceTier';
 import { StorefrontProductCard } from '../../components/storefront/StorefrontProductCard';
@@ -30,7 +39,20 @@ import {
   ZoomIn,
   ZoomOut,
   X,
+  Plus,
+  Trash2,
 } from 'lucide-react';
+
+export interface StorefrontOrderItem {
+  id: string; // `${color}__${size}`
+  color: string;
+  size: string;
+  qty: number;
+  unitPrice: number;
+  availStock: number;
+  hasCustomSizeStock: boolean;
+  variantId?: number;
+}
 
 export const ProductDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -55,9 +77,10 @@ export const ProductDetailPage: React.FC = () => {
   const [isHoverZoomed, setIsHoverZoomed] = useState(false);
   const [hoverZoomOrigin, setHoverZoomOrigin] = useState({ x: 50, y: 50 });
 
-  // Variant selection
-  const [selectedSize, setSelectedSize] = useState<string>('');
+  // Single-pick variant selection + explicit "+ Add to List" order items builder
   const [selectedColor, setSelectedColor] = useState<string>('');
+  const [selectedSize, setSelectedSize] = useState<string>('');
+  const [orderItems, setOrderItems] = useState<StorefrontOrderItem[]>([]);
   const [qtyValue, setQtyValue] = useState<string>('1');
   const effectiveQty = useMemo(() => Math.max(1, parseInt(qtyValue, 10) || 1), [qtyValue]);
 
@@ -112,11 +135,23 @@ export const ProductDetailPage: React.FC = () => {
         const data = await get<ProductItem>(`/products/${id}`);
         if (data && data.id) {
           setProduct(data);
-          // Set initial variant selections
+          // Set initial variant selections (expand individual color & individual size cleanly)
           if (Array.isArray(data.variants) && data.variants.length > 0) {
             const first = data.variants[0];
-            setSelectedSize(first.size || '');
-            setSelectedColor(first.color || '');
+            const entries = parseSizeStockJson(first.sizeStockJson);
+            let initialSz = first.size || '';
+            if (entries.length > 0) {
+              const firstInStock = entries.find((e) => e.stock > 0) || entries[0];
+              initialSz = firstInStock.size;
+            } else {
+              const expanded = expandSizeRange(first.size, first.sizeStep ?? 2);
+              initialSz = expanded[0] || first.size || '';
+            }
+            const expandedColors = expandColorList(first.color);
+            const initialClr = expandedColors[0] || first.color || 'Original';
+            setSelectedColor(initialClr);
+            setSelectedSize(initialSz);
+            setOrderItems([]);
           }
         } else {
           setError('Product not found or currently unavailable.');
@@ -188,46 +223,98 @@ export const ProductDetailPage: React.FC = () => {
     return urls.length > 0 ? urls : [FALLBACK_IMAGE];
   }, [product]);
 
-  // Unique sizes and colors available for this product
-  const { availableSizes, availableColors } = useMemo(() => {
-    if (!product?.variants) return { availableSizes: [], availableColors: [] };
+  // Unique individual sizes & expanded individual colors (splitting comma/slash strings)
+  const { availableSizes, availableColors, sizeStockSummaryMap } = useMemo(() => {
+    if (!product?.variants) {
+      return {
+        availableSizes: [] as string[],
+        availableColors: [] as string[],
+        sizeStockSummaryMap: new Map<string, { stock: number; hasCustomStock: boolean }>(),
+      };
+    }
     const szs = new Set<string>();
-    const cls = new Set<string>();
+    const clsMap = new Map<string, string>();
+    const stockSummary = new Map<string, { stock: number; hasCustomStock: boolean }>();
 
     product.variants.forEach((v) => {
-      if (v.size) szs.add(v.size);
-      if (v.color) cls.add(v.color);
+      expandColorList(v.color).forEach((c) => {
+        if (!clsMap.has(c.toLowerCase())) clsMap.set(c.toLowerCase(), c);
+      });
+    });
+
+    const colorScopedVariants = selectedColor
+      ? product.variants.filter((v) => {
+          const vColors = expandColorList(v.color).map((c) => c.toLowerCase());
+          return vColors.length === 0 || vColors.includes(selectedColor.toLowerCase());
+        })
+      : product.variants;
+    const variantsForSizes = colorScopedVariants.length > 0 ? colorScopedVariants : product.variants;
+
+    variantsForSizes.forEach((v) => {
+      const entries = parseSizeStockJson(v.sizeStockJson);
+      if (entries.length > 0) {
+        entries.forEach((e) => {
+          szs.add(e.size);
+          const prev = stockSummary.get(e.size);
+          stockSummary.set(e.size, {
+            stock: (prev?.stock || 0) + e.stock,
+            hasCustomStock: true,
+          });
+        });
+      } else {
+        const expanded = expandSizeRange(v.size, v.sizeStep ?? 2);
+        expanded.forEach((sz) => {
+          szs.add(sz);
+          const prev = stockSummary.get(sz);
+          stockSummary.set(sz, {
+            stock: (prev?.stock || 0) + (v.stock || 0),
+            hasCustomStock: prev?.hasCustomStock || false,
+          });
+        });
+      }
     });
 
     return {
-      availableSizes: Array.from(szs),
-      availableColors: Array.from(cls),
+      availableSizes: sortSizeLabels(Array.from(szs)),
+      availableColors: Array.from(clsMap.values()),
+      sizeStockSummaryMap: stockSummary,
     };
-  }, [product]);
+  }, [product, selectedColor]);
+
+  /**
+   * Resolves the best matching ProductVariant for a specific (color, size) pair.
+   */
+  const findVariantForColorAndSize = React.useCallback(
+    (targetColor: string, targetSize: string): ProductVariant | undefined => {
+      if (!product?.variants || product.variants.length === 0) return undefined;
+      const variantSupportsSize = (v: ProductVariant, sz: string) => {
+        if (!sz) return true;
+        if (v.size === sz) return true;
+        const entries = parseSizeStockJson(v.sizeStockJson);
+        if (entries.some((e) => e.size === sz)) return true;
+        return expandSizeRange(v.size, v.sizeStep ?? 2).includes(sz);
+      };
+      const variantSupportsColor = (v: ProductVariant, clr: string) => {
+        if (!clr) return true;
+        const expanded = expandColorList(v.color).map((c) => c.toLowerCase());
+        return expanded.includes(clr.toLowerCase());
+      };
+
+      return (
+        product.variants.find((v) => variantSupportsSize(v, targetSize) && variantSupportsColor(v, targetColor)) ||
+        (targetSize ? product.variants.find((v) => variantSupportsSize(v, targetSize)) : undefined) ||
+        (targetColor ? product.variants.find((v) => variantSupportsColor(v, targetColor)) : undefined) ||
+        product.variants[0]
+      );
+    },
+    [product]
+  );
 
   // Active matching variant
-  const activeVariant: ProductVariant | undefined = useMemo(() => {
-    if (!product?.variants || product.variants.length === 0) return undefined;
-
-    // Strict match both size & color
-    let matched = product.variants.find(
-      (v) =>
-        (!selectedSize || v.size === selectedSize) &&
-        (!selectedColor || v.color === selectedColor)
-    );
-
-    // Fallback: match size only
-    if (!matched && selectedSize) {
-      matched = product.variants.find((v) => v.size === selectedSize);
-    }
-
-    // Fallback: match color only
-    if (!matched && selectedColor) {
-      matched = product.variants.find((v) => v.color === selectedColor);
-    }
-
-    return matched || product.variants[0];
-  }, [product, selectedSize, selectedColor]);
+  const activeVariant: ProductVariant | undefined = useMemo(
+    () => findVariantForColorAndSize(selectedColor, selectedSize),
+    [findVariantForColorAndSize, selectedColor, selectedSize]
+  );
 
   // When variant changes, auto-switch gallery image if variant has its own image
   useEffect(() => {
@@ -240,11 +327,38 @@ export const ProductDetailPage: React.FC = () => {
     }
   }, [activeVariant, galleryImages]);
 
-  // Active pricing based on mode
-  const retailPrice = activeVariant?.retailPrice || 0;
-  const wholesalePrice = activeVariant?.wholesalePrice || retailPrice;
-  const activeStock = activeVariant?.stock || 0;
+  // Active pricing based on mode (resolves per-size price & stock when sizeStockJson is configured)
+  const activeSizeEntries = useMemo(
+    () => parseSizeStockJson(activeVariant?.sizeStockJson),
+    [activeVariant?.sizeStockJson]
+  );
+  const selectedSizeEntry: SizeStockEntry | undefined = useMemo(
+    () => activeSizeEntries.find((e) => e.size === selectedSize),
+    [activeSizeEntries, selectedSize]
+  );
+
+  const retailPrice = resolveEffectiveSizePrice(
+    selectedSizeEntry,
+    { wholesalePrice: activeVariant?.wholesalePrice || 0, retailPrice: activeVariant?.retailPrice || 0 },
+    'RETAIL'
+  );
+  const wholesalePrice = resolveEffectiveSizePrice(
+    selectedSizeEntry,
+    { wholesalePrice: activeVariant?.wholesalePrice || 0, retailPrice: activeVariant?.retailPrice || 0 },
+    'WHOLESALE'
+  ) || retailPrice;
+  const activeStock = activeSizeEntries.length > 0
+    ? (selectedSizeEntry?.stock ?? 0)
+    : (activeVariant?.stock || 0);
   const totalCatalogStock = product?.variants?.reduce((sum, v) => sum + (v.stock || 0), 0) || 0;
+
+  // Clamp quantity input cleanly whenever switching to a size with lower available stock
+  useEffect(() => {
+    const parsed = parseInt(qtyValue, 10);
+    if (activeStock > 0 && Number.isFinite(parsed) && parsed > activeStock) {
+      setQtyValue(String(activeStock));
+    }
+  }, [activeStock, selectedSize]);
 
   // Interactive Zoom Lightbox Controls
   const handleZoomIn = () => {
@@ -395,14 +509,139 @@ export const ProductDetailPage: React.FC = () => {
     };
   }, [isLightboxOpen, galleryImages.length]);
 
-  // WhatsApp Inquiry CTA Action
+  const activePrice = isWholesaleMode ? wholesalePrice : retailPrice;
+
+  /**
+   * Computes remaining available stock for the currently picked (Color, Size),
+   * subtracting any quantities of the same variant/size already added to `orderItems`.
+   */
+  const remainingActiveStock = useMemo(() => {
+    if (activeStock <= 0) return 0;
+    const alreadyAdded = orderItems
+      .filter((it) => {
+        if (it.variantId !== activeVariant?.id) return false;
+        return activeSizeEntries.length > 0 ? it.size === selectedSize : true;
+      })
+      .reduce((sum, it) => sum + it.qty, 0);
+    return Math.max(0, activeStock - alreadyAdded);
+  }, [activeStock, orderItems, activeVariant?.id, activeSizeEntries.length, selectedSize]);
+
+  const totalAddedQty = useMemo(
+    () => orderItems.reduce((sum, it) => sum + it.qty, 0),
+    [orderItems]
+  );
+  const orderGrandTotal = useMemo(
+    () => orderItems.reduce((sum, it) => sum + it.qty * it.unitPrice, 0),
+    [orderItems]
+  );
+
+  /**
+   * Adds the currently selected (Color, Size, Qty) to `orderItems` with smart deduplication
+   * and stock-cap clamping, then resets the quick qty input back to 1.
+   */
+  const handleAddToOrderList = () => {
+    const clr = selectedColor || 'Original';
+    const sz = selectedSize || activeVariant?.size || 'Standard';
+    if (activeStock <= 0 || remainingActiveStock <= 0) {
+      toast.warn(`No remaining stock available for ${clr} • Size ${sz}`);
+      return;
+    }
+
+    const addQty = Math.min(effectiveQty, remainingActiveStock);
+    const idKey = `${clr}__${sz}`;
+    const existing = orderItems.find((it) => it.id === idKey);
+
+    if (existing) {
+      const newQty = existing.qty + addQty;
+      setOrderItems((prev) =>
+        prev.map((it) => (it.id === idKey ? { ...it, qty: newQty, unitPrice: activePrice } : it))
+      );
+      toast.success(`Updated ${clr} • Size ${sz} (Qty: ${newQty})`);
+    } else {
+      setOrderItems((prev) => [
+        ...prev,
+        {
+          id: idKey,
+          color: clr,
+          size: sz,
+          qty: addQty,
+          unitPrice: activePrice,
+          availStock: activeStock,
+          hasCustomSizeStock: activeSizeEntries.length > 0,
+          variantId: activeVariant?.id,
+        },
+      ]);
+      toast.success(`Added ${clr} • Size ${sz} (${addQty} ${addQty === 1 ? 'pc' : 'pcs'})`);
+    }
+
+    setQtyValue('1');
+  };
+
+  /**
+   * Updates quantity of an existing row in `orderItems`, removing it if decremented below 1,
+   * and clamping cleanly to available stock.
+   */
+  const handleUpdateOrderItemQty = (itemId: string, nextQty: number) => {
+    if (nextQty < 1) {
+      setOrderItems((prev) => prev.filter((it) => it.id !== itemId));
+      return;
+    }
+    const target = orderItems.find((it) => it.id === itemId);
+    if (!target) return;
+
+    let capped = Math.floor(nextQty);
+    if (target.availStock > 0) {
+      const siblingSum = orderItems
+        .filter((it) => {
+          if (it.id === itemId) return false;
+          if (it.variantId !== target.variantId) return false;
+          return target.hasCustomSizeStock ? it.size === target.size : true;
+        })
+        .reduce((sum, it) => sum + it.qty, 0);
+      const maxAllowed = Math.max(1, target.availStock - siblingSum);
+      capped = Math.min(capped, maxAllowed);
+    }
+
+    setOrderItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, qty: capped } : it)));
+  };
+
+  const handleRemoveOrderItem = (itemId: string) => {
+    setOrderItems((prev) => prev.filter((it) => it.id !== itemId));
+  };
+
+  // WhatsApp Inquiry CTA Action: uses `orderItems` list if populated, otherwise current single selection
   const handleWhatsAppInquiry = () => {
     if (!product) return;
     const tier = isWholesaleMode ? 'wholesale' : 'retail';
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const productUrl = `${origin}/product/${product.id}${isWholesaleMode ? '?tier=w' : '?tier=r'}`;
-    const qty = Math.max(1, parseInt(qtyValue, 10) || 1);
-    openProductWhatsAppInquiry(product, activeVariant, tier, productUrl, '94711350123', qty);
+    const hasList = orderItems.length > 0;
+    const qty = hasList ? totalAddedQty : Math.max(1, parseInt(qtyValue, 10) || 1);
+    const variantWithSelectedSize = activeVariant
+      ? {
+          ...activeVariant,
+          size: selectedSize || activeVariant.size,
+          color: selectedColor || activeVariant.color,
+          retailPrice,
+          wholesalePrice,
+        }
+      : undefined;
+    const itemsPayload = hasList
+      ? orderItems.map((it) => ({
+          color: it.color,
+          size: it.size,
+          qty: it.qty,
+          unitPrice: it.unitPrice,
+        }))
+      : [
+          {
+            color: selectedColor || activeVariant?.color || 'Original',
+            size: selectedSize || activeVariant?.size || 'Standard',
+            qty,
+            unitPrice: activePrice,
+          },
+        ];
+    openProductWhatsAppInquiry(product, variantWithSelectedSize, tier, productUrl, '94711350123', qty, itemsPayload);
   };
 
   // Share Link Action
@@ -657,18 +896,18 @@ export const ProductDetailPage: React.FC = () => {
                 )}
               </div>
 
-              {/* Stock Status Pill */}
-              <div className="mt-3 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs font-mono">
-                <span className="text-zinc-500">Inventory Status:</span>
+              {/* Stock Status Pill (flex-wrap prevents right-edge clipping on mobile) */}
+              <div className="mt-3 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <span className="text-zinc-500 shrink-0">Inventory Status:</span>
                 {activeStock > 0 ? (
                   <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                    <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    In Stock ({activeStock} available)
+                    <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    <span>In Stock ({activeStock} available)</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">
-                    <span className="size-1.5 rounded-full bg-rose-500" />
-                    Currently Out of Stock
+                    <span className="size-1.5 rounded-full bg-rose-500 shrink-0" />
+                    <span>Currently Out of Stock</span>
                   </span>
                 )}
               </div>
@@ -676,33 +915,43 @@ export const ProductDetailPage: React.FC = () => {
 
             {/* ── Interactive Variant Selectors ── */}
             <div className="space-y-4 pt-2">
-              {/* Size Selector Pills */}
+              {/* Single-Pick Size Selector Pills */}
               {availableSizes.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-semibold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 font-mono">
-                      Select Size: <span className="font-bold text-emerald-600 dark:text-emerald-400">{selectedSize || 'Any'}</span>
+                      Select Size:{' '}
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        {selectedSize || 'Any'}
+                      </span>
                     </label>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {availableSizes.map((size) => {
                       const isSelected = selectedSize === size;
-                      const hasStockForSize = product.variants?.some(
-                        (v) => v.size === size && (v.stock || 0) > 0
-                      );
+                      const sizeInfo = sizeStockSummaryMap.get(size);
+                      const sizeStock = sizeInfo?.stock ?? 0;
+                      const hasStockForSize = sizeStock > 0;
 
                       return (
                         <button
                           key={size}
                           type="button"
-                          onClick={() => setSelectedSize(size)}
-                          className={`min-w-[44px] h-10 px-3.5 text-xs font-mono uppercase tracking-wider rounded-sm border transition-all flex items-center justify-center font-bold ${
+                          onClick={() => {
+                            setSelectedSize(size);
+                            setQtyValue('1');
+                          }}
+                          title={hasStockForSize ? `Size ${size} (${sizeStock} available)` : `Size ${size} — Out of Stock`}
+                          className={`min-w-[44px] h-10 px-3 text-xs font-mono uppercase tracking-wider rounded-sm border transition-all flex items-center justify-center gap-1 font-bold cursor-pointer ${
                             isSelected
                               ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-md'
                               : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600'
                           } ${!hasStockForSize ? 'opacity-40 line-through' : ''}`}
                         >
-                          {size}
+                          <span>{size}</span>
+                          {!hasStockForSize && (
+                            <span className="text-[9px] font-normal no-underline">Out</span>
+                          )}
                         </button>
                       );
                     })}
@@ -710,12 +959,15 @@ export const ProductDetailPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Color Selector Pills */}
+              {/* Single-Pick Individual Color Selector Pills */}
               {availableColors.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-semibold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 font-mono">
-                      Select Color: <span className="font-bold text-emerald-600 dark:text-emerald-400">{selectedColor || 'Original'}</span>
+                      Select Color:{' '}
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        {selectedColor || 'Original'}
+                      </span>
                     </label>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -725,8 +977,11 @@ export const ProductDetailPage: React.FC = () => {
                         <button
                           key={color}
                           type="button"
-                          onClick={() => setSelectedColor(color)}
-                          className={`h-9 px-3.5 text-xs font-mono rounded-sm border transition-all flex items-center gap-2 font-medium ${
+                          onClick={() => {
+                            setSelectedColor(color);
+                            setQtyValue('1');
+                          }}
+                          className={`min-h-[40px] px-3.5 text-xs font-mono rounded-sm border transition-all flex items-center gap-2 font-medium cursor-pointer ${
                             isSelected
                               ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-md'
                               : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400'
@@ -734,23 +989,7 @@ export const ProductDetailPage: React.FC = () => {
                         >
                           <span
                             className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
-                            style={{
-                              backgroundColor: color.toLowerCase().includes('black')
-                                ? '#18181b'
-                                : color.toLowerCase().includes('white')
-                                ? '#ffffff'
-                                : color.toLowerCase().includes('blue') || color.toLowerCase().includes('denim')
-                                ? '#1d4ed8'
-                                : color.toLowerCase().includes('grey') || color.toLowerCase().includes('gray')
-                                ? '#6b7280'
-                                : color.toLowerCase().includes('navy')
-                                ? '#0f172a'
-                                : color.toLowerCase().includes('brown')
-                                ? '#78350f'
-                                : color.toLowerCase().includes('green')
-                                ? '#15803d'
-                                : '#a1a1aa',
-                            }}
+                            style={{ backgroundColor: resolveColorHex(color) }}
                           />
                           <span>{color}</span>
                         </button>
@@ -760,12 +999,12 @@ export const ProductDetailPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Quantity Counter */}
+              {/* Quantity Counter + "+ Add" List Builder Button */}
               <div>
                 <label className="text-xs font-semibold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 font-mono block mb-2">
                   Quantity (Pcs):
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="inline-flex items-center rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-2xs">
                     <button
                       type="button"
@@ -781,7 +1020,7 @@ export const ProductDetailPage: React.FC = () => {
                       inputMode="numeric"
                       pattern="[0-9]*"
                       min={1}
-                      max={activeStock > 0 ? activeStock : 999}
+                      max={remainingActiveStock > 0 ? remainingActiveStock : 999}
                       value={qtyValue}
                       onChange={handleQtyChange}
                       onBlur={handleQtyBlur}
@@ -793,18 +1032,121 @@ export const ProductDetailPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleIncrement}
-                      disabled={activeStock > 0 && effectiveQty >= activeStock}
+                      disabled={remainingActiveStock > 0 && effectiveQty >= remainingActiveStock}
                       className="w-9 h-9 flex items-center justify-center text-sm font-bold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer active:scale-95 transition-all"
                       aria-label="Increase Quantity"
                     >
                       +
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddToOrderList}
+                    disabled={remainingActiveStock <= 0}
+                    className="h-9 px-3.5 rounded bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-mono text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95 transition-all"
+                    title="Add selected color, size & quantity to your order list"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </button>
+
                   <span className="text-[11px] text-zinc-500 font-mono">
-                    Total: <strong className="text-zinc-900 dark:text-white font-mono">{formatCurrency((isWholesaleMode ? wholesalePrice : retailPrice) * effectiveQty)}</strong>
+                    Total: <strong className="text-zinc-900 dark:text-white font-mono">{formatCurrency(activePrice * effectiveQty)}</strong>
                   </span>
                 </div>
               </div>
+
+              {/* Selected Order Items Card (visible when 1+ items added via "+ Add") */}
+              {orderItems.length > 0 && (
+                <div className="rounded-sm border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 overflow-hidden shadow-xs">
+                  <div className="flex items-center justify-between px-3 py-2 bg-zinc-100/80 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800">
+                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-900 dark:text-zinc-100">
+                      Selected Order Items ({totalAddedQty} {totalAddedQty === 1 ? 'pc' : 'pcs'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOrderItems([])}
+                      className="text-[10px] font-mono font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                    {orderItems.map((it) => (
+                      <div key={it.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-mono text-[11px] font-bold">
+                              <span
+                                className="w-2 h-2 rounded-full border border-white/30 shrink-0"
+                                style={{ backgroundColor: resolveColorHex(it.color) }}
+                              />
+                              <span>{it.color}</span>
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-mono text-[11px] font-bold">
+                              Size {it.size}
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] font-mono text-zinc-500 mt-0.5">
+                            {formatCurrency(it.unitPrice)} each
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 ml-auto">
+                          <div className="inline-flex items-center rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateOrderItemQty(it.id, it.qty - 1)}
+                              className="w-7 h-7 flex items-center justify-center text-xs font-bold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              value={it.qty}
+                              onChange={(e) => handleUpdateOrderItemQty(it.id, parseInt(e.target.value, 10) || 1)}
+                              className="w-10 h-7 text-center text-xs font-mono font-bold bg-transparent border-x border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateOrderItemQty(it.id, it.qty + 1)}
+                              className="w-7 h-7 flex items-center justify-center text-xs font-bold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <div className="text-right min-w-[70px] font-mono text-xs font-bold text-zinc-900 dark:text-white">
+                            {formatCurrency(it.qty * it.unitPrice)}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOrderItem(it.id)}
+                            className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                            title={`Remove ${it.color} • Size ${it.size}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-zinc-50 dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 text-xs font-mono">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      Total Quantity: <strong className="text-zinc-900 dark:text-white">{totalAddedQty} pcs</strong>
+                    </span>
+                    <span className="text-zinc-900 dark:text-white font-bold">
+                      Estimated Total: {formatCurrency(orderGrandTotal)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* ── Action Buttons: WhatsApp Primary CTA + Copy Link ── */}
@@ -813,10 +1155,14 @@ export const ProductDetailPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleWhatsAppInquiry}
-                className="w-full py-3.5 px-6 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs uppercase tracking-[0.2em] shadow-lg shadow-emerald-600/20 hover:shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full py-3.5 px-4 sm:px-6 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] sm:text-xs uppercase tracking-[0.14em] sm:tracking-[0.2em] shadow-lg shadow-emerald-600/20 hover:shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer text-center"
               >
-                <MessageSquare className="w-4 h-4 fill-white" />
-                <span>Inquire / Order on WhatsApp</span>
+                <MessageSquare className="w-4 h-4 fill-white shrink-0" />
+                <span>
+                  {orderItems.length > 0
+                    ? `Inquire / Order on WhatsApp (${totalAddedQty} pcs • ${formatCurrency(orderGrandTotal)})`
+                    : 'Inquire / Order on WhatsApp'}
+                </span>
               </button>
 
               {/* Secondary CTA: Copy Share Link */}

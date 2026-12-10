@@ -170,6 +170,8 @@ export const ProductFormPage: React.FC = () => {
                   wholesalePrice: Number(v.wholesalePrice) || 0,
                   comparePrice: v.comparePrice ? Number(v.comparePrice) : undefined,
                   stock: Number(v.stock) || 0,
+                  sizeStockJson: v.sizeStockJson || null,
+                  sizeStep: v.sizeStep || 2,
                   imageUrl: variantImgs[0] || undefined,
                   imageUrls: variantImgs,
                   imageIndexes: variantIndexes,
@@ -192,6 +194,8 @@ export const ProductFormPage: React.FC = () => {
               retailPrice: 0,
               wholesalePrice: 0,
               stock: 0,
+              sizeStockJson: null,
+              sizeStep: 2,
               imageUrl: undefined,
               imageUrls: [],
               imageIndexes: [],
@@ -378,6 +382,8 @@ export const ProductFormPage: React.FC = () => {
         stock: v.stock !== undefined && v.stock !== null && String(v.stock).trim() !== ''
           ? Math.max(0, parseInt(String(v.stock), 10) || 0)
           : 0,
+        sizeStockJson: v.sizeStockJson || null,
+        sizeStep: v.sizeStep || 2,
       }));
       formData.append('variants', JSON.stringify(sanitizedVariants));
 

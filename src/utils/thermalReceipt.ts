@@ -1,5 +1,6 @@
 import JsBarcode from 'jsbarcode';
 import { parseChequeMetadata, formatChequeStatusLabel } from './chequeParser';
+import { parseSizeBreakdownJson, formatSizeBreakdownCompact } from './sizeMatrix';
 
 export interface ThermalOrderItem {
   id?: number | string;
@@ -460,10 +461,15 @@ export const generate80mmThermalReceiptHtml = (
     const rate = Number(it.wholesalePrice || it.unitPrice || (it.price ? (Number(it.price) + discount) / Math.abs(qty || 1) : 0));
     const rawLineAmount = it.totalPrice !== undefined ? Number(it.totalPrice) : (it.price !== undefined ? Number(it.price) : (rate * Math.abs(qty)) - discount);
     const amount = isReturnItem ? -Math.abs(rawLineAmount) : Math.abs(rawLineAmount);
+    const breakdownFormatted = formatSizeBreakdownCompact(
+      parseSizeBreakdownJson((it as any).sizeBreakdownJson ?? (it as any).sizeBreakdown),
+      true
+    );
 
     return {
       name,
       variantDesc,
+      breakdownFormatted,
       qty: Math.abs(qty),
       rate,
       discount,
@@ -493,6 +499,10 @@ export const generate80mmThermalReceiptHtml = (
         ${it.variantDesc ? `
         <div style="font-size: 11px; font-weight: 700; text-align: left; width: 100%; margin-top: 1px; color: #000000 !important; word-break: break-word;">
           ${it.variantDesc}
+        </div>` : ''}
+        ${it.breakdownFormatted ? `
+        <div style="font-size: 10px; font-weight: 700; text-align: left; width: 100%; margin-top: 1px; color: #000000 !important; word-break: break-word;">
+          Breakdown: ${it.breakdownFormatted}
         </div>` : ''}
         <!-- Line 3: Strict Flex Space-Between (Qty @ Rate on left, Total flush right aligned under TOTAL (RS.)) -->
         <div style="display: flex; justify-content: space-between; align-items: baseline; width: 100%; font-size: 12px; font-weight: 700; margin-top: 2px; color: #000000 !important; box-sizing: border-box;">

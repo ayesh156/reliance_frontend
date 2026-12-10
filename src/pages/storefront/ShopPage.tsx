@@ -6,6 +6,7 @@ import { formatCurrency, getProductImageUrl, FALLBACK_IMAGE, handleImageError } 
 import { ProductQuickViewModal } from '../../components/storefront/ProductQuickViewModal';
 import { StorefrontProductCard } from '../../components/storefront/StorefrontProductCard';
 import { ShareCatalogModal } from '../../components/storefront/ShareCatalogModal';
+import { parseSizeStockJson, expandSizeRange, sortSizeLabels, expandColorList } from '../../utils/sizeMatrix';
 import { openWhatsAppChat } from '../../utils/whatsapp';
 import { usePriceTier } from '../../utils/priceTier';
 import { useAuth } from '../../contexts/AuthContext';
@@ -81,14 +82,21 @@ export const ShopPage: React.FC = () => {
     products.forEach((p) => {
       if (p.category?.name) cats.add(p.category.name);
       p.variants?.forEach((v) => {
-        if (v.size) szs.add(v.size);
-        if (v.color) cls.add(v.color);
+        const entries = parseSizeStockJson(v.sizeStockJson);
+        if (entries.length > 0) {
+          entries.forEach((e) => szs.add(e.size));
+        } else if (v.size) {
+          expandSizeRange(v.size, v.sizeStep ?? 2).forEach((s) => szs.add(s));
+        }
+        if (v.color) {
+          expandColorList(v.color).forEach((c) => cls.add(c));
+        }
       });
     });
 
     return {
       categories: Array.from(cats),
-      sizes: Array.from(szs),
+      sizes: sortSizeLabels(Array.from(szs)),
       colors: Array.from(cls),
     };
   }, [products]);
@@ -112,18 +120,25 @@ export const ShopPage: React.FC = () => {
           if (cat !== selectedCategory) return false;
         }
 
-        // Size
+        // Individual Size filter (matches in-stock sizeStockJson entry or expanded size range)
         if (selectedSize !== 'all') {
-          const hasSize = p.variants?.some((v) =>
-            v.size?.toLowerCase().includes(selectedSize.toLowerCase())
-          );
+          const target = selectedSize.toLowerCase();
+          const hasSize = p.variants?.some((v) => {
+            const entries = parseSizeStockJson(v.sizeStockJson);
+            if (entries.length > 0) {
+              return entries.some((e) => e.size.toLowerCase() === target && e.stock > 0);
+            }
+            if ((v.stock || 0) <= 0) return false;
+            return expandSizeRange(v.size, v.sizeStep ?? 2).some((s) => s.toLowerCase() === target);
+          });
           if (!hasSize) return false;
         }
 
-        // Color
+        // Individual Color filter (matches expanded comma/slash-separated colors)
         if (selectedColor !== 'all') {
+          const targetColor = selectedColor.toLowerCase();
           const hasColor = p.variants?.some((v) =>
-            v.color?.toLowerCase().includes(selectedColor.toLowerCase())
+            expandColorList(v.color).some((c) => c.toLowerCase() === targetColor)
           );
           if (!hasColor) return false;
         }

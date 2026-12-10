@@ -20,6 +20,7 @@ import {
   generateDailySewnOutputPdf,
   exportDailySewnExcel,
   generateCustomersDirectoryPdf,
+  generateProductShopDistributionPdf,
   matchProductionStage,
   getProductionStageConfig,
   buildProductionExportFilename,
@@ -29,6 +30,13 @@ import { StageViewToggle, type StageViewMode } from '../components/production/St
 import { getRoleBadgeStyle } from './InvoicesPage';
 import { formatQty, formatQty2 } from '../lib/utils';
 import { formatColomboDateTime } from '../utils/dateUtils';
+import {
+  parseSizeStockJson,
+  expandSizeRange,
+  parseSizeBreakdownJson,
+  formatSizeBreakdownCompact,
+  sortSizeLabels,
+} from '../utils/sizeMatrix';
 import { FinancialAuditModal, type FinancialMetricFocus } from '../components/reports/FinancialAuditModal';
 import {
   Dialog,
@@ -68,6 +76,8 @@ import {
   Printer,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   FileText,
   FileSpreadsheet,
   Scissors,
@@ -89,6 +99,7 @@ import {
   MapPin,
   ReceiptText,
   DollarSign,
+  Store,
 } from 'lucide-react';
 import { CustomerPreviewModal } from '../components/customers/CustomerPreviewModal';
 import {
@@ -109,6 +120,7 @@ type ModuleKey =
   | 'monthly_invoices'
   | 'returns'
   | 'inventory'
+  | 'product-shops'
   | 'products'
   | 'materials'
   | 'production'
@@ -134,6 +146,7 @@ const MODULE_TABS: TabItem[] = [
   { key: 'cheques', label: 'Cheque Ledger', icon: FileText, description: 'Received & realized cheques, upcoming maturities, realization alerts, and bounce rates' },
   { key: 'returns', label: 'Returns & Restock', icon: RotateCcw, description: 'Restocked quantities, refund reasons, cash vs credit adjustments' },
   { key: 'inventory', label: 'Inventory & Valuation', icon: Boxes, description: 'Warehouse stock levels, cost vs retail valuation, low-stock warnings' },
+  { key: 'product-shops', label: 'Product Shop Sales', icon: Store, description: 'Product-wise shop/customer quantity distribution, size breakdown, and net sales value' },
   { key: 'products', label: 'Products & SKUs', icon: ShoppingBag, description: 'Fast/slow moving garment SKUs and category sales distribution' },
   { key: 'customers', label: 'Customers & Due Balances', icon: Users, description: 'Live reconciled customer due balances, mobile contacts, addresses, and billing volume' },
   { key: 'materials', label: 'Raw Materials Ledger', icon: Layers, description: 'Fabric rolls/yards, weighted average cost, scrap and waste logs' },
@@ -184,8 +197,12 @@ export const ReportsPage: React.FC = () => {
   const [downloadingFinancialAuditPdf, setDownloadingFinancialAuditPdf] = useState<boolean>(false);
   const [downloadingCustomerDuesPdf, setDownloadingCustomerDuesPdf] = useState<boolean>(false);
   const [downloadingCustomersPdf, setDownloadingCustomersPdf] = useState<boolean>(false);
+  const [downloadingProductShopsPdf, setDownloadingProductShopsPdf] = useState<boolean>(false);
   const [downloadingMaterialPdf, setDownloadingMaterialPdf] = useState<boolean>(false);
+  const [selectedProductShopId, setSelectedProductShopId] = useState<string>(() => searchParams.get('productId') || 'ALL');
+  const [collapsedProductIds, setCollapsedProductIds] = useState<Set<number>>(new Set());
   const [searchQuery, setSearchQuery] = useState<string>(() => searchParams.get('search') || '');
+  const [selectedSizeFilter, setSelectedSizeFilter] = useState<string>('ALL');
   const [customerDueStatus, setCustomerDueStatus] = useState<'ALL' | 'WITH_DUE' | 'SETTLED'>(() => {
     const ds = (searchParams.get('dueStatus') || '').toUpperCase();
     return ds === 'WITH_DUE' || ds === 'SETTLED' ? ds : 'ALL';
@@ -366,6 +383,9 @@ export const ReportsPage: React.FC = () => {
     if (activeModule === 'cheques' && activeChequeTab !== 'PENDING') {
       nextParams.set('chequeTab', activeChequeTab);
     }
+    if (activeModule === 'product-shops' && selectedProductShopId !== 'ALL') {
+      nextParams.set('productId', selectedProductShopId);
+    }
     if (activeModule === 'customers') {
       if (customerDueStatus !== 'ALL') {
         nextParams.set('dueStatus', customerDueStatus);
@@ -402,6 +422,7 @@ export const ReportsPage: React.FC = () => {
     productionStageFilter,
     productionViewMode,
     activeChequeTab,
+    selectedProductShopId,
     customerDueStatus,
     customerTypeFilter,
     customerSortBy,
@@ -480,6 +501,14 @@ export const ReportsPage: React.FC = () => {
       params.set('customerType', customerTypeFilter);
       params.set('sortBy', customerSortBy);
     }
+    if (activeModule === 'product-shops') {
+      if (selectedProductShopId && selectedProductShopId !== 'ALL') {
+        params.set('productId', selectedProductShopId);
+      }
+      if (selectedSizeFilter && selectedSizeFilter !== 'ALL') {
+        params.set('size', selectedSizeFilter);
+      }
+    }
     if (activeModule === 'monthly_invoices') {
       params.set('month', String(monthlyMonth));
       params.set('year', String(monthlyYear));
@@ -521,7 +550,11 @@ export const ReportsPage: React.FC = () => {
     try {
       setLoading(true);
       const params = buildDateFilterParams();
-      const res: any = await get(`/reports/${activeModule}/data?${params.toString()}`);
+      const endpoint =
+        activeModule === 'product-shops'
+          ? `/reports/product-shops?${params.toString()}`
+          : `/reports/${activeModule}/data?${params.toString()}`;
+      const res: any = await get(endpoint);
       if (res?.success && res?.data) {
         setReportData(res.data);
       } else {
@@ -544,7 +577,7 @@ export const ReportsPage: React.FC = () => {
     fetchReport();
     setSearchQuery('');
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -602,6 +635,7 @@ export const ReportsPage: React.FC = () => {
       else if (t.key === 'returns') emoji = '🔄';
       else if (t.key === 'cheques') emoji = '📑';
       else if (t.key === 'inventory') emoji = '📦';
+      else if (t.key === 'product-shops') emoji = '🏪';
       else if (t.key === 'products') emoji = '🏷️';
       else if (t.key === 'materials') emoji = '🧵';
       else if (t.key === 'production') emoji = '⚙️';
@@ -630,6 +664,9 @@ export const ReportsPage: React.FC = () => {
         if (productionViewMode === 'active') {
           params.set('viewMode', 'active');
         }
+      }
+      if (isSizeFilterSupported && selectedSizeFilter !== 'ALL') {
+        params.set('size', selectedSizeFilter);
       }
       const dateTag = formatLocalYMD(reportData?.dateFilter?.startDate);
 
@@ -696,13 +733,162 @@ export const ReportsPage: React.FC = () => {
   };
 
   /**
+   * Generates the Corporate Monochrome A4 PDF for the Product Shop Distribution report.
+   * Exports 100% of filtered product groups (ignoring UI pagination) with period & product metadata.
+   */
+  const handleDownloadProductShopsPdf = async () => {
+    try {
+      setDownloadingProductShopsPdf(true);
+      if (!reportData) return;
+      if (filteredProductGroups.length === 0) {
+        toast.error('No shop distribution records found to export');
+        return;
+      }
+      const isAllProducts = selectedProductShopId === 'ALL';
+      const selectedProductName = isAllProducts
+        ? 'All Products'
+        : (reportData?.productsList || []).find((p: any) => String(p.id) === selectedProductShopId)?.name ||
+          reportData?.summary?.selectedProductName ||
+          'Selected Product';
+
+      await generateProductShopDistributionPdf(filteredProductGroups, {
+        dateRangeLabel: formattedSelectedBadge,
+        productName: selectedProductName,
+        sizeFilter: selectedSizeFilter,
+        generatedBy: user?.name ? `${user.name} (${user.role || 'Staff'})` : undefined,
+      });
+      toast.success('Product Shop Distribution PDF downloaded successfully!');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate Product Shop Distribution PDF');
+    } finally {
+      setDownloadingProductShopsPdf(false);
+    }
+  };
+
+  /**
+   * Exports Product-Wise Shop Distribution grouped by Product as a native `.xlsx` workbook
+   * with Product Subtotal rows, Grand Total row, auto-fit column widths, and string-locked cells.
+   */
+  const handleExportProductShopsExcel = () => {
+    try {
+      if (filteredProductGroups.length === 0) {
+        toast.error('No shop distribution records found to export');
+        return;
+      }
+      const headers = [
+        'Product',
+        'Style Code',
+        'Shop / Customer',
+        'Town',
+        'Phone',
+        'Invoices',
+        'Size Breakdown',
+        'Sold Qty',
+        'Returned Qty',
+        'Net Qty',
+        'Share %',
+        'Net Value (Rs.)',
+        'Last Date',
+      ];
+
+      const rows: any[][] = [];
+      let grandSold = 0;
+      let grandRet = 0;
+      let grandNet = 0;
+      let grandVal = 0;
+
+      for (const group of filteredProductGroups) {
+        for (const s of group.shops || []) {
+          const sold = Number(s.soldQty || 0);
+          const ret = Number(s.returnedQty || 0);
+          const net = Number(s.netQty || 0);
+          const val = Number(s.netValue || 0);
+          grandSold += sold;
+          grandRet += ret;
+          grandNet += net;
+          grandVal += val;
+
+          rows.push([
+            String(group.productName || '-'),
+            String(group.styleCode || '-'),
+            String(s.shopName || 'Walk-in Customer'),
+            String(s.town || '-'),
+            String(s.phone || '-'),
+            String(Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers.join(', ') : ''),
+            String(s.sizeBreakdownText || '-'),
+            sold,
+            ret,
+            net,
+            `${Number(s.sharePercent || 0).toFixed(1)}%`,
+            val,
+            String(s.lastPurchaseDate || '-'),
+          ]);
+        }
+
+        // Product Subtotal row
+        rows.push([
+          `Subtotal: ${group.productName}`,
+          '',
+          `${group.totalShops} ${group.totalShops === 1 ? 'Shop' : 'Shops'}`,
+          '',
+          '',
+          `${group.totalInvoices} Inv`,
+          '',
+          Number(group.totalSoldQty || 0),
+          Number(group.totalReturnedQty || 0),
+          Number(group.totalNetQty || 0),
+          '100.0%',
+          Number(group.totalNetValue || 0),
+          '',
+        ]);
+      }
+
+      const footerRow = [
+        `GRAND TOTAL (${filteredProductGroups.length} Products)`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        grandSold,
+        grandRet,
+        grandNet,
+        '100.0%',
+        grandVal,
+        '',
+      ];
+
+      const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
+      const endTag = reportData?.dateFilter?.endDate ? formatLocalYMD(reportData.dateFilter.endDate) : startTag;
+
+      exportToXlsx({
+        filename: `Product_Shop_Distribution_${startTag}_to_${endTag}.xlsx`,
+        sheetName: 'Shop Distribution',
+        headers,
+        rows,
+        footerRow,
+        textColumns: [0, 1, 2, 3, 4, 5, 6, 10, 12],
+        integerColumns: [7, 8, 9],
+        currencyColumns: [11],
+        minColWidths: [24, 14, 24, 14, 14, 24, 22, 10, 12, 10, 10, 16, 12],
+      });
+      toast.success(`Shop Distribution Excel exported (${filteredProductGroups.length} products)!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to export Shop Distribution Excel');
+    }
+  };
+
+  /**
    * 4. Date-Range Invoices Native .xlsx Export (Sales Module Specific)
    * Generates a real .xlsx workbook with content-aware column widths, string-typed
    * phone/invoice cells (preventing 7.71E+08 scientific notation), and currency formatting.
    */
   const handleExportInvoicesExcel = () => {
     try {
-      const rawInvoices = reportData?.tableItems || [];
+      const rawInvoices = (reportData?.tableItems || []).filter((inv: any) =>
+        selectedSizeFilter === 'ALL' ? true : rowMatchesSize(inv, selectedSizeFilter)
+      );
       const invoices = rawInvoices.filter(
         (inv: any) => !inv.isReturnBill && Number(inv.totalAmount || 0) >= 0
       );
@@ -1575,9 +1761,75 @@ export const ReportsPage: React.FC = () => {
     return opts;
   }, [reportData?.sewnLogItems]);
 
-  // Client-side search within table (+ optional IRON/PACK or Sewn Style filter)
+  const isSizeFilterSupported = ['inventory', 'product-shops', 'products', 'sales', 'returns', 'production'].includes(activeModule);
+
+  const rowMatchesSize = useCallback((row: any, targetSize: string): boolean => {
+    if (!targetSize || targetSize === 'ALL') return true;
+    const norm = targetSize.trim().toLowerCase();
+
+    // 1. Inventory / Products: sizeStockJson or expanded size range
+    const se = parseSizeStockJson(row?.sizeStockJson);
+    if (se.length > 0 && se.some((e) => e.size.toLowerCase() === norm)) return true;
+    if (row?.size && expandSizeRange(row.size, row.sizeStep ?? 2).some((s) => s.toLowerCase() === norm)) return true;
+
+    // 2. Products soldSizeBreakdown & Product-Shops sizeBreakdownMap
+    if (row?.soldSizeBreakdown && Object.keys(row.soldSizeBreakdown).some((s) => s.toLowerCase() === norm)) return true;
+    if (row?.sizeBreakdownMap && Object.keys(row.sizeBreakdownMap).some((s) => s.toLowerCase() === norm)) return true;
+
+    // 3. Sales / Invoices sizesList or itemsDetail
+    if (Array.isArray(row?.sizesList) && row.sizesList.some((s: string) => String(s).toLowerCase() === norm)) return true;
+
+    // 4. Production targetProducts sizeBreakdown or variant.size
+    const tps = Array.isArray(row?.targetProducts) ? row.targetProducts : [];
+    for (const tp of tps) {
+      if (tp?.sizeBreakdown && Object.keys(tp.sizeBreakdown).some((s) => s.toLowerCase() === norm)) return true;
+    }
+    if (row?.variant?.size && expandSizeRange(row.variant.size, row.variant.sizeStep ?? 2).some((s) => s.toLowerCase() === norm)) return true;
+
+    // 5. Fallback: itemsSummary / variant / variantName text match
+    const textBlob = `${row?.variant || ''} ${row?.variantName || ''} ${row?.itemsSummary || ''} ${row?.itemsDetail || ''}`.toLowerCase();
+    return new RegExp(`(^|[^a-z0-9])${norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(textBlob);
+  }, []);
+
+  const sizeFilterOptions = useMemo<SearchableSelectOption[]>(() => {
+    if (!isSizeFilterSupported) return [{ value: 'ALL', label: 'All Sizes' }];
+    const szSet = new Set<string>();
+    for (const row of allRows) {
+      const se = parseSizeStockJson(row?.sizeStockJson);
+      se.forEach((e) => szSet.add(e.size));
+      if (se.length === 0 && row?.size) {
+        expandSizeRange(row.size, row.sizeStep ?? 2).forEach((s) => szSet.add(s));
+      }
+      if (Array.isArray(row?.sizesList)) {
+        row.sizesList.forEach((s: string) => szSet.add(String(s)));
+      }
+      if (row?.soldSizeBreakdown) {
+        Object.keys(row.soldSizeBreakdown).forEach((s) => szSet.add(s));
+      }
+      if (row?.sizeBreakdownMap) {
+        Object.keys(row.sizeBreakdownMap).forEach((s) => szSet.add(s));
+      }
+      if (row?.variant?.size) {
+        expandSizeRange(row.variant.size, row.variant.sizeStep ?? 2).forEach((s) => szSet.add(s));
+      }
+      const tps = Array.isArray(row?.targetProducts) ? row.targetProducts : [];
+      tps.forEach((tp: any) => {
+        if (tp?.sizeBreakdown) Object.keys(tp.sizeBreakdown).forEach((s) => szSet.add(s));
+      });
+    }
+    const sorted = sortSizeLabels(Array.from(szSet).filter(Boolean));
+    return [
+      { value: 'ALL', label: 'All Sizes' },
+      ...sorted.map((s) => ({ value: s, label: `Size ${s}` })),
+    ];
+  }, [allRows, isSizeFilterSupported]);
+
+  // Client-side search within table (+ optional IRON/PACK, Sewn Style, or Size filter)
   const filteredRows = useMemo(() => {
     let list = allRows;
+    if (isSizeFilterSupported && selectedSizeFilter !== 'ALL') {
+      list = list.filter((row) => rowMatchesSize(row, selectedSizeFilter));
+    }
     if (activeModule === 'production' && isFinishingStage && finishingActionFilter !== 'ALL') {
       list = list.filter(
         (row) => String(row?.actionType || '').toUpperCase() === finishingActionFilter
@@ -1612,7 +1864,7 @@ export const ReportsPage: React.FC = () => {
       }));
     }
     return list;
-  }, [allRows, searchQuery, activeModule, isFinishingStage, finishingActionFilter, isSewnStage, sewnStyleFilter]);
+  }, [allRows, searchQuery, activeModule, isFinishingStage, finishingActionFilter, isSewnStage, sewnStyleFilter, isSizeFilterSupported, selectedSizeFilter, rowMatchesSize]);
 
   const sewnKPIs = useMemo(() => {
     if (!isSewnStage) return null;
@@ -1636,6 +1888,106 @@ export const ReportsPage: React.FC = () => {
   const paginatedRows = useMemo(() => {
     return filteredRows.slice(startIndex, startIndex + PAGE_SIZE);
   }, [filteredRows, startIndex, PAGE_SIZE]);
+
+  // Product-First Grouped Distribution Ledger filtering & pagination (10 products/page)
+  const PRODUCT_GROUPS_PAGE_SIZE = 10;
+  const filteredProductGroups = useMemo(() => {
+    if (activeModule !== 'product-shops') return [];
+    const groups: any[] = Array.isArray(reportData?.productGroups) ? reportData.productGroups : [];
+    const q = searchQuery.trim().toLowerCase();
+    const normSize = selectedSizeFilter !== 'ALL' ? selectedSizeFilter.trim().toLowerCase() : '';
+
+    return groups
+      .map((group) => {
+        const groupMatchesQuery =
+          !q ||
+          [group.productName, group.styleCode, group.category]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+
+        let matchedShops = (group.shops || []).filter((s: any) => {
+          if (normSize) {
+            const bdKeys = Object.keys(s.sizeBreakdown || {});
+            if (!bdKeys.some((k) => k.toLowerCase() === normSize)) return false;
+          }
+          if (q && !groupMatchesQuery) {
+            const hay = [
+              s.shopName,
+              s.town,
+              s.phone,
+              ...(Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers : []),
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        if (matchedShops.length === 0) return null;
+
+        const invSet = new Set<number>();
+        let soldSum = 0;
+        let retSum = 0;
+        let netSum = 0;
+        let valSum = 0;
+        for (const s of matchedShops) {
+          if (Array.isArray(s.invoiceIds)) {
+            s.invoiceIds.forEach((id: number) => invSet.add(id));
+          }
+          soldSum += Number(s.soldQty || 0);
+          retSum += Number(s.returnedQty || 0);
+          netSum += Number(s.netQty || 0);
+          valSum += Number(s.netValue || 0);
+        }
+
+        const denom = netSum > 0 ? netSum : 0;
+        matchedShops = matchedShops.map((s: any) => ({
+          ...s,
+          sharePercent: denom > 0 ? Math.round((Math.max(0, Number(s.netQty || 0)) / denom) * 1000) / 10 : 0,
+        }));
+
+        return {
+          ...group,
+          totalShops: matchedShops.length,
+          totalInvoices: invSet.size > 0 ? invSet.size : group.totalInvoices,
+          totalSoldQty: soldSum,
+          totalReturnedQty: retSum,
+          totalNetQty: netSum,
+          totalNetValue: Math.round(valSum * 100) / 100,
+          shops: matchedShops,
+        };
+      })
+      .filter(Boolean);
+  }, [activeModule, reportData, searchQuery, selectedSizeFilter]);
+
+  const productGroupsTotalPages = Math.max(1, Math.ceil(filteredProductGroups.length / PRODUCT_GROUPS_PAGE_SIZE));
+  const productGroupsStartIndex = (currentPage - 1) * PRODUCT_GROUPS_PAGE_SIZE;
+  const paginatedProductGroups = useMemo(() => {
+    return filteredProductGroups.slice(productGroupsStartIndex, productGroupsStartIndex + PRODUCT_GROUPS_PAGE_SIZE);
+  }, [filteredProductGroups, productGroupsStartIndex]);
+
+  const toggleProductGroupCollapse = useCallback((productId: number) => {
+    setCollapsedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }, []);
+
+  const areAllProductsCollapsed = useMemo(() => {
+    if (filteredProductGroups.length === 0) return false;
+    return filteredProductGroups.every((g: any) => collapsedProductIds.has(g.productId));
+  }, [filteredProductGroups, collapsedProductIds]);
+
+  const handleToggleAllProductGroups = useCallback(() => {
+    if (areAllProductsCollapsed) {
+      setCollapsedProductIds(new Set());
+    } else {
+      setCollapsedProductIds(new Set(filteredProductGroups.map((g: any) => g.productId)));
+    }
+  }, [areAllProductsCollapsed, filteredProductGroups]);
 
   /**
    * Dynamic KPI Aggregations for Garment Production Report module.
@@ -2081,7 +2433,48 @@ export const ReportsPage: React.FC = () => {
           {/* Right: Section Actions & Exports (Matching exact height h-10; compact icon buttons on mobile) */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap md:justify-end shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-zinc-800/60 overflow-x-auto scrollbar-hide py-0.5">
             {/* Active Module PDF (Unified Single Production PDF Button for Garment Production, Customers PDF for Customers) */}
-            {activeModule === 'customers' ? (
+            {activeModule === 'product-shops' ? (
+              <>
+                <TooltipSimple content="Download Product Shop Distribution Corporate A4 PDF" side="top">
+                  <Button
+                    onClick={handleDownloadProductShopsPdf}
+                    disabled={downloadingProductShopsPdf || loading || !reportData || filteredRows.length === 0}
+                    variant="outline"
+                    className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 shadow-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+                    title="Download Shop Sales PDF"
+                    aria-label="Download Shop Sales PDF"
+                  >
+                    {downloadingProductShopsPdf ? (
+                      <>
+                        <Loader2 className="size-3.5 sm:size-4 animate-spin text-blue-600 shrink-0" />
+                        <span>Exporting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="size-3.5 sm:size-4 text-blue-600 shrink-0" />
+                        <span className="hidden sm:inline">Download Shop Sales PDF</span>
+                        <span className="sm:hidden">Shop PDF</span>
+                      </>
+                    )}
+                  </Button>
+                </TooltipSimple>
+
+                <TooltipSimple content="Export Product Shop Distribution to Excel" side="top">
+                  <Button
+                    onClick={handleExportProductShopsExcel}
+                    disabled={loading || !reportData || filteredRows.length === 0}
+                    variant="outline"
+                    className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 shadow-xs shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                    title="Export Excel"
+                    aria-label="Export Excel"
+                  >
+                    <FileSpreadsheet className="size-3.5 sm:size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="hidden sm:inline">Export Excel</span>
+                    <span className="sm:hidden">Excel</span>
+                  </Button>
+                </TooltipSimple>
+              </>
+            ) : activeModule === 'customers' ? (
               <>
                 <TooltipSimple content="Download Customers & Due Balances Corporate A4 PDF" side="top">
                   <Button
@@ -2695,6 +3088,36 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
 
+            {/* Product-Wise Shop Distribution: Searchable Product Selector */}
+            {activeModule === 'product-shops' && (
+              <div className="w-full sm:w-64 lg:w-72 min-w-0 shrink-0">
+                <SearchableSelect
+                  value={selectedProductShopId}
+                  onValueChange={(val) => {
+                    setSelectedProductShopId(val || 'ALL');
+                    setSelectedSizeFilter('ALL');
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: 'ALL', label: 'All Products' },
+                    ...((reportData?.productsList || []) as Array<{
+                      id: number;
+                      name: string;
+                      styleCode?: string;
+                      periodQty?: number;
+                    }>).map((p) => ({
+                      value: String(p.id),
+                      label: `${p.name}${p.periodQty ? ` — ${p.periodQty} pcs` : ''}`,
+                    })),
+                  ]}
+                  placeholder="Select Product..."
+                  searchPlaceholder="Search product name or style..."
+                  dark={dark}
+                  className="h-8 text-xs rounded-lg w-full font-semibold"
+                />
+              </div>
+            )}
+
             {/* Expense Primary & Sub-Category Cascading Filter Dropdowns */}
             {activeModule === 'expenses' && (
               <>
@@ -3137,6 +3560,48 @@ export const ReportsPage: React.FC = () => {
                 </div>
               </>
             )}
+
+            {activeModule === 'product-shops' && (() => {
+              const shopsSet = new Set<string>();
+              let soldSum = 0;
+              let retSum = 0;
+              let netSum = 0;
+              let valSum = 0;
+              for (const g of filteredProductGroups) {
+                soldSum += Number(g.totalSoldQty || 0);
+                retSum += Number(g.totalReturnedQty || 0);
+                netSum += Number(g.totalNetQty || 0);
+                valSum += Number(g.totalNetValue || 0);
+                for (const s of g.shops || []) {
+                  shopsSet.add(s.customerId ? `C:${s.customerId}` : `W:${String(s.shopName || '').toLowerCase()}`);
+                }
+              }
+
+              return (
+                <>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">PRODUCTS MOVED</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-slate-900 dark:text-zinc-100 font-mono tabular-nums">{filteredProductGroups.length}</p>
+                    <p className="text-[11px] text-slate-400 mt-1 truncate">{summary.selectedProductName || 'All Products'}</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">SHOPS SUPPLIED</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-indigo-600 dark:text-indigo-400 font-mono tabular-nums">{shopsSet.size}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Unique Customers / Shops</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">NET QTY DISPATCHED</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{netSum.toLocaleString('en-LK')} Pcs</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Sold: {soldSum.toLocaleString('en-LK')} • Returned: {retSum.toLocaleString('en-LK')}</p>
+                  </div>
+                  <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">NET SALES VALUE</p>
+                    <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(valSum)}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Period Net Revenue</p>
+                  </div>
+                </>
+              );
+            })()}
 
             {activeModule === 'products' && (
               <>
@@ -3634,7 +4099,7 @@ export const ReportsPage: React.FC = () => {
                 <div className="relative w-full sm:w-72">
                   <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <Input
-                    placeholder="Search records..."
+                    placeholder={activeModule === 'product-shops' ? 'Search product, shop name, town, or #INV...' : 'Search records...'}
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
@@ -3643,12 +4108,27 @@ export const ReportsPage: React.FC = () => {
                     className="pl-9 h-9 text-xs dark:bg-zinc-950 dark:border-zinc-800"
                   />
                 </div>
-                {searchQuery && (
+                {isSizeFilterSupported && sizeFilterOptions.length > 1 && (
+                  <div className="w-36 shrink-0">
+                    <SearchableSelect
+                      options={sizeFilterOptions}
+                      value={selectedSizeFilter}
+                      onValueChange={(val) => {
+                        setSelectedSizeFilter(val || 'ALL');
+                        setCurrentPage(1);
+                      }}
+                      placeholder="All Sizes"
+                      searchPlaceholder="Size..."
+                    />
+                  </div>
+                )}
+                {(searchQuery || (isSizeFilterSupported && selectedSizeFilter !== 'ALL')) && (
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => {
                       setSearchQuery('');
+                      setSelectedSizeFilter('ALL');
                       setCurrentPage(1);
                     }}
                     className="h-9 text-xs"
@@ -3656,12 +4136,353 @@ export const ReportsPage: React.FC = () => {
                     Clear
                   </Button>
                 )}
+                {activeModule === 'product-shops' && filteredProductGroups.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleToggleAllProductGroups}
+                    className="h-9 text-xs gap-1.5 rounded-xl shrink-0 cursor-pointer"
+                  >
+                    {areAllProductsCollapsed ? (
+                      <>
+                        <ChevronDown className="size-3.5" />
+                        <span>Expand All</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronUp className="size-3.5" />
+                        <span>Collapse All</span>
+                      </>
+                    )}
+                  </Button>
+                )}
               </div>
 
               <div className="text-xs text-slate-400">
-                Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredRows.length > 0 ? startIndex + 1 : 0} – {Math.min(startIndex + PAGE_SIZE, filteredRows.length)}</span> of {filteredRows.length} items
+                {activeModule === 'product-shops' ? (
+                  <>
+                    Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredProductGroups.length > 0 ? productGroupsStartIndex + 1 : 0} – {Math.min(productGroupsStartIndex + PRODUCT_GROUPS_PAGE_SIZE, filteredProductGroups.length)}</span> of {filteredProductGroups.length} products
+                  </>
+                ) : (
+                  <>
+                    Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredRows.length > 0 ? startIndex + 1 : 0} – {Math.min(startIndex + PAGE_SIZE, filteredRows.length)}</span> of {filteredRows.length} items
+                  </>
+                )}
               </div>
             </div>
+
+            {activeModule === 'product-shops' ? (
+              <div className="p-3 sm:p-4 space-y-4 min-h-[360px]">
+                {paginatedProductGroups.length === 0 ? (
+                  <div className="py-16 text-center text-slate-400 text-xs">
+                    No matching product shop distribution records found for the selected filters.
+                  </div>
+                ) : (
+                  <>
+                    {paginatedProductGroups.map((group: any, gIdx: number) => {
+                      const rank = productGroupsStartIndex + gIdx + 1;
+                      const isCollapsed = collapsedProductIds.has(group.productId);
+                      const shops: any[] = group.shops || [];
+
+                      return (
+                        <div
+                          key={group.productId}
+                          className={`rounded-2xl border overflow-hidden transition-all ${
+                            dark ? 'border-zinc-800 bg-zinc-900/50' : 'border-slate-200 bg-white shadow-xs'
+                          }`}
+                        >
+                          {/* Clickable Product Group Header Bar */}
+                          <button
+                            type="button"
+                            onClick={() => toggleProductGroupCollapse(group.productId)}
+                            className={`w-full px-3.5 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                              dark
+                                ? 'bg-zinc-900/90 hover:bg-zinc-800/80 border-b border-zinc-800'
+                                : 'bg-slate-50/90 hover:bg-slate-100/80 border-b border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                              <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shrink-0">
+                                #{rank}
+                              </span>
+                              <span className="font-bold text-sm text-slate-900 dark:text-zinc-100 truncate">
+                                {group.productName}
+                              </span>
+                              {group.styleCode && (
+                                <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 shrink-0">
+                                  {group.styleCode}
+                                </Badge>
+                              )}
+                              {group.category && (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 shrink-0">
+                                  {group.category}
+                                </Badge>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap shrink-0">
+                              <span className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-900/60">
+                                {group.totalShops} {group.totalShops === 1 ? 'Shop' : 'Shops'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                                Sold: {Number(group.totalSoldQty || 0).toLocaleString('en-LK')}
+                              </span>
+                              {Number(group.totalReturnedQty || 0) > 0 && (
+                                <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60">
+                                  Ret: {Number(group.totalReturnedQty).toLocaleString('en-LK')}
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60">
+                                Net: {Number(group.totalNetQty || 0).toLocaleString('en-LK')} Pcs
+                              </span>
+                              <span className="font-mono font-bold text-xs sm:text-sm text-slate-900 dark:text-zinc-100 ml-1">
+                                {formatRs(group.totalNetValue || 0)}
+                              </span>
+                              {isCollapsed ? (
+                                <ChevronDown className="size-4 text-slate-400 shrink-0" />
+                              ) : (
+                                <ChevronUp className="size-4 text-slate-400 shrink-0" />
+                              )}
+                            </div>
+                          </button>
+
+                          {!isCollapsed && (
+                            <>
+                              {/* Desktop Nested Shop Distribution Table */}
+                              <div className="hidden md:block overflow-x-auto">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead>
+                                    <tr className={`border-b text-[11px] uppercase tracking-wider ${
+                                      dark ? 'bg-zinc-950/60 border-zinc-800 text-zinc-400' : 'bg-slate-50/60 border-slate-200 text-slate-500'
+                                    }`}>
+                                      <th className="py-2 px-3 font-semibold text-center w-10">#</th>
+                                      <th className="py-2 px-3 font-semibold min-w-[180px]">Shop / Customer</th>
+                                      <th className="py-2 px-3 font-semibold min-w-[130px]">Invoices</th>
+                                      <th className="py-2 px-3 font-semibold min-w-[140px]">Size Breakdown</th>
+                                      <th className="py-2 px-3 font-semibold text-center w-20">Sold</th>
+                                      <th className="py-2 px-3 font-semibold text-center w-16">Ret</th>
+                                      <th className="py-2 px-3 font-semibold text-center w-36">Net Qty &amp; Share</th>
+                                      <th className="py-2 px-3 font-semibold text-right w-28">Net Value (Rs.)</th>
+                                      <th className="py-2 px-3 font-semibold text-center w-24">Last Date</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
+                                    {shops.map((s: any, sIdx: number) => {
+                                      const invList: string[] = Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers : [];
+                                      const bdEntries = Object.entries(s.sizeBreakdown || {});
+                                      const sharePct = Math.min(100, Math.max(0, Number(s.sharePercent || 0)));
+
+                                      return (
+                                        <tr
+                                          key={`${group.productId}-${s.customerId || s.shopName}-${sIdx}`}
+                                          className={dark ? 'hover:bg-zinc-800/30' : 'hover:bg-slate-50/80'}
+                                        >
+                                          <td className="py-2.5 px-3 text-center font-mono text-slate-400">
+                                            {sIdx + 1}
+                                          </td>
+                                          <td className="py-2.5 px-3">
+                                            <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                                              {s.shopName}
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-zinc-400">
+                                              {s.town && s.town !== '-' && (
+                                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 font-medium">
+                                                  <MapPin className="size-2.5 shrink-0" />
+                                                  {s.town}
+                                                </span>
+                                              )}
+                                              {s.phone && s.phone !== '-' && (
+                                                <span className="font-mono">{s.phone}</span>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="py-2.5 px-3">
+                                            <div className="flex flex-wrap gap-1">
+                                              {invList.slice(0, 4).map((inv) => (
+                                                <span
+                                                  key={inv}
+                                                  className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300"
+                                                >
+                                                  {inv}
+                                                </span>
+                                              ))}
+                                              {invList.length > 4 && (
+                                                <span className="text-[10px] font-mono text-slate-400">
+                                                  +{invList.length - 4}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="py-2.5 px-3">
+                                            {bdEntries.length > 0 ? (
+                                              <div className="flex flex-wrap gap-1 max-w-[190px]">
+                                                {bdEntries.map(([sz, q]) => (
+                                                  <span
+                                                    key={sz}
+                                                    className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300"
+                                                  >
+                                                    {sz}:{String(q)}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            ) : (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center font-mono text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                                            {s.soldQty}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center font-mono whitespace-nowrap">
+                                            {s.returnedQty > 0 ? (
+                                              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                                {s.returnedQty}
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-3">
+                                            <div className="flex flex-col items-center gap-1">
+                                              <div className="flex items-center gap-1.5">
+                                                <Badge
+                                                  variant="outline"
+                                                  className="font-mono font-bold text-[11px] border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300"
+                                                >
+                                                  {s.netQty}
+                                                </Badge>
+                                                <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400">
+                                                  {sharePct.toFixed(1)}%
+                                                </span>
+                                              </div>
+                                              <div className="w-24 h-1.5 rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+                                                <div
+                                                  className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
+                                                  style={{ width: `${sharePct}%` }}
+                                                />
+                                              </div>
+                                            </div>
+                                          </td>
+                                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                            {formatRs(s.netValue || 0)}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center font-mono text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                                            {s.lastPurchaseDate || '-'}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                  <tfoot>
+                                    <tr className={`border-t font-bold text-[11px] ${
+                                      dark ? 'border-zinc-800 bg-zinc-950/50 text-zinc-200' : 'border-slate-200 bg-slate-50/70 text-slate-800'
+                                    }`}>
+                                      <td className="py-2 px-3 text-right uppercase tracking-wider" colSpan={4}>
+                                        Product Subtotal ({group.totalShops} {group.totalShops === 1 ? 'Shop' : 'Shops'})
+                                      </td>
+                                      <td className="py-2 px-3 text-center font-mono">
+                                        {Number(group.totalSoldQty || 0).toLocaleString('en-LK')}
+                                      </td>
+                                      <td className="py-2 px-3 text-center font-mono text-amber-600 dark:text-amber-400">
+                                        {Number(group.totalReturnedQty || 0) > 0 ? Number(group.totalReturnedQty).toLocaleString('en-LK') : '0'}
+                                      </td>
+                                      <td className="py-2 px-3 text-center font-mono text-blue-600 dark:text-blue-400">
+                                        {Number(group.totalNetQty || 0).toLocaleString('en-LK')} Pcs
+                                      </td>
+                                      <td className="py-2 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                        {formatRs(group.totalNetValue || 0)}
+                                      </td>
+                                      <td />
+                                    </tr>
+                                  </tfoot>
+                                </table>
+                              </div>
+
+                              {/* Mobile / Tablet Stacked Shop Rows */}
+                              <div className="block md:hidden divide-y divide-slate-100 dark:divide-zinc-800/60">
+                                {shops.map((s: any, sIdx: number) => {
+                                  const invList: string[] = Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers : [];
+                                  const bdEntries = Object.entries(s.sizeBreakdown || {});
+                                  const sharePct = Math.min(100, Math.max(0, Number(s.sharePercent || 0)));
+
+                                  return (
+                                    <div key={`${group.productId}-m-${s.customerId || s.shopName}-${sIdx}`} className="p-3 space-y-2 text-xs">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1">
+                                          <span className="font-bold text-slate-900 dark:text-zinc-100 block break-words">
+                                            {sIdx + 1}. {s.shopName}
+                                          </span>
+                                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-zinc-400">
+                                            {s.town && s.town !== '-' && (
+                                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-medium">
+                                                <MapPin className="size-2.5 shrink-0" />
+                                                {s.town}
+                                              </span>
+                                            )}
+                                            {s.phone && s.phone !== '-' && <span className="font-mono">{s.phone}</span>}
+                                          </div>
+                                        </div>
+                                        <div className="text-right shrink-0">
+                                          <Badge
+                                            variant="outline"
+                                            className="text-xs px-2 py-0.5 font-mono font-bold border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300"
+                                          >
+                                            {s.netQty} Pcs ({sharePct.toFixed(1)}%)
+                                          </Badge>
+                                          <div className="w-24 h-1.5 rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden mt-1 ml-auto">
+                                            <div className="h-full rounded-full bg-blue-600" style={{ width: `${sharePct}%` }} />
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      {bdEntries.length > 0 && (
+                                        <div className="flex flex-wrap gap-1">
+                                          {bdEntries.map(([sz, q]) => (
+                                            <span key={sz} className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                                              {sz}:{String(q)}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+
+                                      <div className="flex items-center justify-between gap-2 text-[11px] pt-1">
+                                        <div className="flex flex-wrap gap-1">
+                                          {invList.slice(0, 3).map((inv) => (
+                                            <span key={inv} className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                              {inv}
+                                            </span>
+                                          ))}
+                                          {invList.length > 3 && <span className="text-[10px] text-slate-400">+{invList.length - 3}</span>}
+                                        </div>
+                                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                          {formatRs(s.netValue || 0)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Shared TablePagination (10 Product Groups per page) */}
+                    <div className="pt-2">
+                      <TablePagination
+                        currentPage={currentPage}
+                        totalPages={productGroupsTotalPages}
+                        totalCount={filteredProductGroups.length}
+                        pageSize={PRODUCT_GROUPS_PAGE_SIZE}
+                        onPageChange={setCurrentPage}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
 
             {/* Mobile / Tablet Responsive Audit Cards View (< 1024px) */}
             <div className="block lg:hidden p-3 sm:p-4 space-y-2.5 min-h-[360px] w-full overflow-x-hidden">
@@ -4197,7 +5018,7 @@ export const ReportsPage: React.FC = () => {
                       </>
                     )}
 
-                    {activeModule === 'products' && (
+            {activeModule === 'products' && (
                       <>
                         <th className="py-2.5 px-3 font-semibold w-32 min-w-[110px]">SKU</th>
                         <th className="py-2.5 px-3 font-semibold min-w-[180px]">Product Name</th>
@@ -4499,8 +5320,47 @@ export const ReportsPage: React.FC = () => {
                               <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">{row.sku}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">{row.productName}</td>
                               <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.categoryName}</td>
-                              <td className="py-2.5 px-3 whitespace-nowrap">{row.variant}</td>
-                              <td className="py-2.5 px-3 text-center font-bold text-slate-900 dark:text-zinc-100 whitespace-nowrap">{row.stock}</td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <div>{row.variant}</div>
+                                {(() => {
+                                  const se = parseSizeStockJson(row.sizeStockJson);
+                                  if (se.length === 0) return null;
+                                  return (
+                                    <div className="flex flex-wrap gap-0.5 mt-1 max-w-[200px]">
+                                      {se.map((e) => (
+                                        <span
+                                          key={e.size}
+                                          className={`px-1 py-0 rounded text-[9px] font-mono border ${
+                                            selectedSizeFilter !== 'ALL' && e.size.toLowerCase() === selectedSizeFilter.toLowerCase()
+                                              ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                                              : e.stock > 0
+                                              ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                              : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                          }`}
+                                        >
+                                          {e.size}:{e.stock}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  );
+                                })()}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
+                                {(() => {
+                                  const se = parseSizeStockJson(row.sizeStockJson);
+                                  const matchedEntry = selectedSizeFilter !== 'ALL'
+                                    ? se.find((e) => e.size.toLowerCase() === selectedSizeFilter.toLowerCase())
+                                    : null;
+                                  return matchedEntry ? (
+                                    <div className="flex flex-col items-center">
+                                      <span className="text-blue-600 dark:text-blue-400 font-mono">{matchedEntry.stock}</span>
+                                      <span className="text-[9px] font-normal text-slate-400">Size {matchedEntry.size} (Tot: {row.stock})</span>
+                                    </div>
+                                  ) : (
+                                    row.stock
+                                  );
+                                })()}
+                              </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">{formatRs(row.costPrice)}</td>
                               <td className="py-2.5 px-3 text-right font-medium text-slate-900 dark:text-zinc-100 whitespace-nowrap">{formatRs(row.retailPrice)}</td>
                               <td className="py-2.5 px-3 text-right text-amber-600 dark:text-amber-400 whitespace-nowrap">{formatRs(row.costValuation)}</td>
@@ -4522,12 +5382,37 @@ export const ReportsPage: React.FC = () => {
                             </>
                           )}
 
-                          {activeModule === 'products' && (
+            {activeModule === 'products' && (
                             <>
                               <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">{row.sku}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">{row.productName}</td>
                               <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{row.categoryName}</td>
-                              <td className="py-2.5 px-3 whitespace-nowrap">{row.variantName}</td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <div>{row.variantName}</div>
+                                {(() => {
+                                  const bd = parseSizeBreakdownJson(row.soldSizeBreakdown);
+                                  const bdStr = formatSizeBreakdownCompact(bd, true);
+                                  const se = parseSizeStockJson(row.sizeStockJson);
+                                  return (
+                                    <>
+                                      {bdStr && (
+                                        <div className="text-[9.5px] font-mono text-blue-600 dark:text-blue-400 mt-0.5">
+                                          Sold: {bdStr}
+                                        </div>
+                                      )}
+                                      {se.length > 0 && (
+                                        <div className="flex flex-wrap gap-0.5 mt-0.5 max-w-[180px]">
+                                          {se.map((e) => (
+                                            <span key={e.size} className="px-1 py-0 rounded text-[9px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                              {e.size}:{e.stock}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+                              </td>
                               <td className="py-2.5 px-3 text-center font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{row.soldQty}</td>
                               <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">{formatRs(row.totalRevenue)}</td>
                               <td className="py-2.5 px-3 text-center whitespace-nowrap">{row.currentStock}</td>
@@ -5089,6 +5974,8 @@ export const ReportsPage: React.FC = () => {
                   onPageChange={setCurrentPage}
                 />
               </div>
+            )}
+              </>
             )}
           </div>
 

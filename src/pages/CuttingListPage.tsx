@@ -7,6 +7,7 @@ import {
 } from '../hooks/useUrlFilterSync';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
+import { parseSizeBreakdownJson, sortSizeLabels } from '../utils/sizeMatrix';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Checkbox } from '../components/ui/checkbox';
@@ -305,6 +306,9 @@ const getOrderProducts = (order: ProductionOrder, productsList: ProductItem[] = 
           variantName: vParts.length > 0 ? vParts.join(' / ') : null,
           plannedQty: Number(tp.plannedQty ?? tp.targetQuantity ?? tp.quantity ?? 0),
           imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+          sizeBreakdown: Object.keys(parseSizeBreakdownJson(tp.sizeBreakdown)).length > 0
+            ? parseSizeBreakdownJson(tp.sizeBreakdown)
+            : null,
         };
       });
   }
@@ -2035,6 +2039,18 @@ export const CuttingListPage: React.FC = () => {
                                     <span className="text-[10px] text-slate-400 truncate block font-mono">
                                       SKU: {p.sku}
                                     </span>
+                                  )}
+                                  {(p as any).sizeBreakdown && Object.keys((p as any).sizeBreakdown).length > 0 && (
+                                    <div className="flex flex-wrap gap-1 mt-1">
+                                      {sortSizeLabels(Object.keys((p as any).sizeBreakdown)).map((sz) => (
+                                        <span
+                                          key={sz}
+                                          className="px-1 py-0 rounded bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 font-mono text-[9.5px]"
+                                        >
+                                          {sz}:{(p as any).sizeBreakdown[sz]}
+                                        </span>
+                                      ))}
+                                    </div>
                                   )}
                                 </div>
                               </div>

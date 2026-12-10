@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Check, X, Pencil } from 'lucide-react';
+import { Plus, Check, X, Pencil, Grid2x2 } from 'lucide-react';
 import { toast } from 'react-toastify';
 
 export interface AnimatedInlineQtyInputProps {
@@ -20,6 +20,10 @@ export interface AnimatedInlineQtyInputProps {
    * bottom edge of the card container to completely eliminate layout shifts.
    */
   overlayBottom?: boolean;
+  /** Optional callback to open the Size & Pack Matrix Picker Modal */
+  onOpenSizePicker?: () => void;
+  /** Highlights the Size Picker button when a size breakdown is active */
+  hasActiveSizeBreakdown?: boolean;
 }
 
 /**
@@ -46,6 +50,8 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
   className = '',
   productName = 'Product',
   overlayBottom = true,
+  onOpenSizePicker,
+  hasActiveSizeBreakdown = false,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [inputValue, setInputValue] = useState<string>('');
@@ -183,8 +189,32 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
                 }
               }}
               placeholder="Qty"
-              className="w-14 h-7 px-1 text-center font-mono text-xs font-bold bg-white dark:bg-zinc-900 border border-emerald-500 rounded-md text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs"
+              className="w-12 h-7 px-1 text-center font-mono text-xs font-bold bg-white dark:bg-zinc-900 border border-emerald-500 rounded-md text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs"
             />
+
+            {onOpenSizePicker && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsExpanded(false);
+                  onOpenSizePicker();
+                }}
+                className={`relative size-7 rounded-md flex items-center justify-center shrink-0 shadow-2xs cursor-pointer active:scale-95 transition-all border ${
+                  hasActiveSizeBreakdown
+                    ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                    : 'bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 border-slate-200 dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700 dark:hover:bg-blue-950/60'
+                }`}
+                title="Select Sizes / Full (25) / Half (15)"
+                aria-label="Select Sizes / Full (25) / Half (15)"
+              >
+                <Grid2x2 className="size-3.5" />
+                {hasActiveSizeBreakdown && (
+                  <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 border border-white dark:border-zinc-950" />
+                )}
+              </button>
+            )}
 
             {/* OK Button */}
             <button
@@ -199,8 +229,30 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
           </div>
         </div>
       ) : (
-        /* Collapsed Trigger Button: Modern "Add/Input" Icon or Qty Badge */
-        <div>
+        /* Collapsed Trigger Button: Modern "Add/Input" Icon or Qty Badge + Optional Size Matrix Button */
+        <div className="flex items-center gap-1">
+          {onOpenSizePicker && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenSizePicker();
+              }}
+              className={`relative size-7 rounded-lg flex items-center justify-center border transition-all cursor-pointer active:scale-95 shadow-2xs ${
+                hasActiveSizeBreakdown
+                  ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-500'
+                  : 'bg-slate-50 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border-slate-200 dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-blue-950/60'
+              }`}
+              title="Select Sizes / Full (25) / Half (15)"
+              aria-label="Select Sizes / Full (25) / Half (15)"
+            >
+              <Grid2x2 className="size-3.5" />
+              {hasActiveSizeBreakdown && (
+                <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 border border-white dark:border-zinc-950" />
+              )}
+            </button>
+          )}
           {currentQty > 0 ? (
             <button
               type="button"
@@ -214,10 +266,10 @@ export const AnimatedInlineQtyInput: React.FC<AnimatedInlineQtyInputProps> = ({
           ) : (
             <button
               type="button"
-              disabled={maxStock <= 0}
+              disabled={!allowUnlimited && maxStock <= 0}
               onClick={handleTriggerClick}
               className={`size-7 rounded-lg flex items-center justify-center border transition-all cursor-pointer active:scale-95 shadow-2xs ${
-                maxStock <= 0
+                !allowUnlimited && maxStock <= 0
                   ? 'bg-slate-100 dark:bg-zinc-800 text-slate-400 border-slate-200 dark:border-zinc-700 cursor-not-allowed opacity-50'
                   : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 dark:hover:bg-emerald-600 dark:hover:text-white'
               }`}

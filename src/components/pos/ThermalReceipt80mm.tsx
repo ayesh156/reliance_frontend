@@ -7,6 +7,7 @@ import {
   formatThermalReceiptDateTime,
 } from '../../utils/thermalReceipt';
 import { parseChequeMetadata, formatChequeStatusLabel } from '../../utils/chequeParser';
+import { parseSizeBreakdownJson, formatSizeBreakdownCompact } from '../../utils/sizeMatrix';
 
 export interface ThermalReceipt80mmProps {
   order: ThermalOrder | null | undefined;
@@ -254,10 +255,15 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
     const rate = Number(it.wholesalePrice || it.unitPrice || (it.price ? (Number(it.price) + discount) / Math.abs(qty || 1) : 0));
     const rawLineAmount = it.totalPrice !== undefined ? Number(it.totalPrice) : (it.price !== undefined ? Number(it.price) : (rate * Math.abs(qty)) - discount);
     const amount = isReturnItem ? -Math.abs(rawLineAmount) : Math.abs(rawLineAmount);
+    const breakdownFormatted = formatSizeBreakdownCompact(
+      parseSizeBreakdownJson(it.sizeBreakdownJson ?? it.sizeBreakdown),
+      true
+    );
 
     return {
       name,
       variantDesc,
+      breakdownFormatted,
       qty: Math.abs(qty),
       rate,
       discount,
@@ -423,6 +429,11 @@ export const ThermalReceipt80mm: React.FC<ThermalReceipt80mmProps> = ({
             {it.variantDesc ? (
               <div style={{ fontSize: '10.5px', fontWeight: 600, textAlign: 'left', width: '100%', marginTop: '1px', color: '#000', wordBreak: 'break-word' }}>
                 {it.variantDesc}
+              </div>
+            ) : null}
+            {it.breakdownFormatted ? (
+              <div style={{ fontSize: '10px', fontWeight: 600, textAlign: 'left', width: '100%', marginTop: '1px', color: '#000', wordBreak: 'break-word' }}>
+                Breakdown: {it.breakdownFormatted}
               </div>
             ) : null}
             {/* Line 3: Qty @ Rate on left, Total strictly right-aligned (No redundant Rs. prefix) */}

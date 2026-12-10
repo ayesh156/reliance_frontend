@@ -6,6 +6,7 @@ import { openProductWhatsAppInquiry } from '../../utils/whatsapp';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePriceTier } from '../../utils/priceTier';
 import { ShareProductModal } from './ShareProductModal';
+import { parseSizeStockJson, expandSizeRange, getVariantPriceRange, sortSizeLabels } from '../../utils/sizeMatrix';
 import { toast } from 'react-toastify';
 import { Eye, Link2, Check, MessageSquare } from 'lucide-react';
 
@@ -35,6 +36,35 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
   const retailPrice = primaryVariant?.retailPrice || 0;
   const wholesalePrice = primaryVariant?.wholesalePrice || retailPrice;
   const displayedPrice = isWholesaleTier ? wholesalePrice : retailPrice;
+
+  // Compute dynamic price range and available individual size chips across variants
+  const { priceRange, availableSizeChips } = React.useMemo(() => {
+    const tier = isWholesaleTier ? 'WHOLESALE' : 'RETAIL';
+    const sizesSet = new Set<string>();
+    let minP = Number.POSITIVE_INFINITY;
+    let maxP = 0;
+
+    (product.variants || []).forEach((v) => {
+      const entries = parseSizeStockJson(v.sizeStockJson);
+      const r = getVariantPriceRange(entries, { wholesalePrice: v.wholesalePrice || 0, retailPrice: v.retailPrice || 0 }, tier);
+      if (r.min > 0 && r.min < minP) minP = r.min;
+      if (r.max > maxP) maxP = r.max;
+
+      if (entries.length > 0) {
+        entries.filter((e) => e.stock > 0).forEach((e) => sizesSet.add(e.size));
+      } else if ((v.stock || 0) > 0 && v.size) {
+        expandSizeRange(v.size, v.sizeStep ?? 2).forEach((s) => sizesSet.add(s));
+      }
+    });
+
+    if (!Number.isFinite(minP)) minP = displayedPrice;
+    if (maxP <= 0) maxP = displayedPrice;
+
+    return {
+      priceRange: { min: minP, max: maxP },
+      availableSizeChips: sortSizeLabels(Array.from(sizesSet)),
+    };
+  }, [product.variants, isWholesaleTier, displayedPrice]);
 
   const totalStock = product.variants?.reduce((sum, v) => sum + (v.stock || 0), 0) || 0;
 
@@ -216,13 +246,32 @@ export const StorefrontProductCard: React.FC<StorefrontProductCardProps> = ({
             </h3>
           </div>
 
-          {/* Bottom Price Row: Displays ONLY Wholesale Price or ONLY Retail Price */}
+          {/* Compact Available Individual Size Chips */}
+          {availableSizeChips.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {availableSizeChips.slice(0, 6).map((sz) => (
+                <span
+                  key={sz}
+                  className="px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[9px] font-mono font-semibold text-zinc-700 dark:text-zinc-300"
+                >
+                  {sz}
+                </span>
+              ))}
+              {availableSizeChips.length > 6 && (
+                <span className="text-[9px] font-mono text-zinc-400">+{availableSizeChips.length - 6}</span>
+              )}
+            </div>
+          )}
+
+          {/* Bottom Price Row: Displays ONLY Wholesale Price or ONLY Retail Price (supports per-size ranges) */}
           <div className="mt-2.5 pt-2 border-t border-[#e5e5e0] dark:border-zinc-900 flex items-center justify-between gap-1">
             <span className="text-[8px] sm:text-[9px] uppercase tracking-wider text-zinc-500 font-mono truncate">
               {isWholesaleTier ? 'WHOLESALE PRICE' : 'RETAIL PRICE'}
             </span>
             <span className={`whitespace-nowrap font-mono text-xs sm:text-sm font-bold ${isWholesaleTier ? 'text-amber-600 dark:text-amber-400' : 'text-[#09090b] dark:text-white'}`}>
-              {formatCurrency(displayedPrice)}
+              {priceRange.min !== priceRange.max
+                ? `${formatCurrency(priceRange.min)} – ${priceRange.max.toLocaleString()}`
+                : formatCurrency(displayedPrice)}
             </span>
           </div>
         </div>

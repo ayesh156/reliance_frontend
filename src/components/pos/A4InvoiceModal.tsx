@@ -13,6 +13,7 @@ import { openWhatsAppChat, generateCustomerInvoiceWhatsAppMessage } from '../../
 import { formatCustomerAddressCity, resolveMatchedCustomer } from '../../utils/customerAddress';
 import { print80mmThermalReceiptDirectly, getEffectivePrintFormat, type PrintFormat } from '../../utils/print';
 import { generate80mmThermalReceiptHtml } from '../../utils/thermalReceipt';
+import { parseSizeBreakdownJson, formatSizeBreakdownCompact } from '../../utils/sizeMatrix';
 import { formatChequeStatusLabel } from '../../utils/chequeParser';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -891,6 +892,10 @@ export const generatePrintableInvoiceHtml = (
                 const variantDesc = (itemSize || itemColor)
                   ? `Size: ${itemSize || 'FREE'} | Color: ${itemColor || 'Default'}`
                   : '';
+                const breakdownFormatted = formatSizeBreakdownCompact(
+                  parseSizeBreakdownJson(item.sizeBreakdownJson ?? item.sizeBreakdown),
+                  true
+                );
                 const itemDiscount = Number(item.discount || 0);
                 return `
                 <tr class="item-row">
@@ -900,6 +905,9 @@ export const generatePrintableInvoiceHtml = (
                     <span class="item-desc">${item.variant?.product?.name || item.name || 'Garment Item'}</span>
                     ${variantDesc ? `
                       <span class="item-meta">${variantDesc}</span>
+                    ` : ''}
+                    ${breakdownFormatted ? `
+                      <span class="item-meta" style="display: block; color: #374151; font-size: 9.5px; margin-top: 1px;">Breakdown: ${breakdownFormatted}</span>
                     ` : ''}
                     ${itemDiscount > 0 ? `
                       <div style="font-size: 8.5px; color: #059669; font-weight: bold; margin-top: 1px;">

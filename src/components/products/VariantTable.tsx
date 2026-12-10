@@ -14,6 +14,7 @@ import { ColorCombobox } from './ColorCombobox';
 import { VariantModal } from './VariantModal';
 import type { VariantItem } from '../../types/product';
 import { resolveImageUrl, handleImageError } from '../../utils/imageUrl';
+import { parseSizeStockJson } from '../../utils/sizeMatrix';
 
 
 interface VariantTableProps {
@@ -516,15 +517,48 @@ export const VariantTable: React.FC<VariantTableProps> = ({
                       Rs. {Number(v.retailPrice || 0).toLocaleString()}
                     </td>
 
-                    {/* Stock */}
+                    {/* Stock & Size-Wise Pills */}
                     <td className="p-2 text-center">
-                      <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${
-                        (v.stock || 0) > 0 
-                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400' 
-                          : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-400'
-                      }`}>
-                        {v.stock || 0}
-                      </span>
+                      {(() => {
+                        const sizeEntries = parseSizeStockJson(v.sizeStockJson);
+                        const hasMultiPrice = sizeEntries.some(
+                          (e) =>
+                            (e.wholesalePrice !== null && e.wholesalePrice !== undefined && e.wholesalePrice > 0) ||
+                            (e.retailPrice !== null && e.retailPrice !== undefined && e.retailPrice > 0)
+                        );
+                        return (
+                          <div className="flex flex-col items-center gap-1">
+                            <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+                              (v.stock || 0) > 0 
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400' 
+                                : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-400'
+                            }`}>
+                              {v.stock || 0}
+                            </span>
+                            {sizeEntries.length > 0 && (
+                              <div className="flex flex-wrap justify-center gap-0.5 max-w-[170px]">
+                                {sizeEntries.map((se) => (
+                                  <span
+                                    key={se.size}
+                                    className={`px-1 py-0 rounded text-[9px] font-mono border ${
+                                      se.stock > 0
+                                        ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                        : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                    }`}
+                                  >
+                                    {se.size}:{se.stock}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {hasMultiPrice && (
+                              <span className="px-1.5 py-0 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 text-[9px] font-semibold">
+                                Multi-Price
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* Action Column with Shadcn 3-Dots Dropdown Menu */}

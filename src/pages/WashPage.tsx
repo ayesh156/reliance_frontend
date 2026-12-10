@@ -7,6 +7,12 @@ import {
 } from '../hooks/useUrlFilterSync';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  type SizeBreakdownMap,
+  parseSizeBreakdownJson,
+  sumSizeBreakdown,
+  sortSizeLabels,
+} from '../utils/sizeMatrix';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
@@ -197,6 +203,7 @@ export interface ParsedWashBatchProduct {
   variantId?: number | null;
   productName: string;
   sku?: string;
+  sizeBreakdown?: SizeBreakdownMap | null;
   barcode?: string;
   totalSent: number;
   alreadyWashed: number;
@@ -234,6 +241,9 @@ export const getBatchProducts = (b: WashBatchItem | null): ParsedWashBatchProduc
         alreadyWashed: washed,
         remaining,
         imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+        sizeBreakdown: Object.keys(parseSizeBreakdownJson(tp.sizeBreakdown)).length > 0
+          ? parseSizeBreakdownJson(tp.sizeBreakdown)
+          : null,
       });
     });
   }
@@ -275,6 +285,7 @@ export const WashPage: React.FC = () => {
   const [isLogWashModalOpen, setIsLogWashModalOpen] = useState(false);
   const [washQuantity, setWashQuantity] = useState<number | ''>('');
   const [washProductQuantities, setWashProductQuantities] = useState<Record<number, number | ''>>({});
+  const [washSizeBreakdowns, setWashSizeBreakdowns] = useState<Record<number, SizeBreakdownMap>>({});
   const [washDateTime, setWashDateTime] = useState<string>(getCurrentLocalDateTime());
   const [washNotes, setWashNotes] = useState<string>('');
   const [isSubmittingWash, setIsSubmittingWash] = useState(false);
@@ -543,10 +554,15 @@ export const WashPage: React.FC = () => {
     setSelectedBatch(batch);
     const prods = getBatchProducts(batch);
     const initialQtys: Record<number, number | ''> = {};
-    prods.forEach((_, idx) => {
+    const initialBds: Record<number, SizeBreakdownMap> = {};
+    prods.forEach((p: any, idx) => {
       initialQtys[idx] = '';
+      if (p.sizeBreakdown && Object.keys(p.sizeBreakdown).length > 0) {
+        initialBds[idx] = { ...p.sizeBreakdown };
+      }
     });
     setWashProductQuantities(initialQtys);
+    setWashSizeBreakdowns(initialBds);
 
     setWashQuantity('');
     setWashDateTime(getCurrentLocalDateTime());
@@ -561,11 +577,22 @@ export const WashPage: React.FC = () => {
 
     const currentProds = getBatchProducts(selectedBatch);
     const items = currentProds
-      .map((p, idx) => ({
-        productId: Number(p.productId),
-        variantId: p.variantId ? Number(p.variantId) : null,
-        washedQty: Number(washProductQuantities[idx] || 0),
-      }))
+      .map((p: any, idx) => {
+        const bd = washSizeBreakdowns[idx];
+        const cleanedBd: SizeBreakdownMap = {};
+        if (bd) {
+          Object.entries(bd).forEach(([sz, q]) => {
+            const n = Math.floor(Number(q) || 0);
+            if (sz && n > 0) cleanedBd[sz] = n;
+          });
+        }
+        return {
+          productId: Number(p.productId),
+          variantId: p.variantId ? Number(p.variantId) : null,
+          washedQty: Number(washProductQuantities[idx] || 0),
+          ...(Object.keys(cleanedBd).length > 0 ? { sizeBreakdown: cleanedBd } : {}),
+        };
+      })
       .filter((it) => it.washedQty > 0);
 
     // Backward compatible total
@@ -1613,6 +1640,33 @@ export const WashPage: React.FC = () => {
                                   </div>
                                 )}
                               </div>
+                              {p.remaining > 0 && washSizeBreakdowns[idx] && Object.keys(washSizeBreakdowns[idx]).length > 0 && (
+                                <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/60 space-y-1.5">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                                    Per-Size Stock Addition (Updates ProductVariant.sizeStockJson):
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {sortSizeLabels(Object.keys(washSizeBreakdowns[idx])).map((sz) => (
+                                      <div key={sz} className="flex items-center gap-1 bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-lg px-1.5 py-0.5">
+                                        <span className="font-mono text-[10px] font-bold text-slate-600 dark:text-zinc-300">{sz}:</span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          value={washSizeBreakdowns[idx][sz] ?? 0}
+                                          onChange={(e) => {
+                                            const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                            const nextBd = { ...washSizeBreakdowns[idx], [sz]: val };
+                                            setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: nextBd }));
+                                            const totalSum = Math.min(p.remaining, sumSizeBreakdown(nextBd));
+                                            setWashProductQuantities((prev) => ({ ...prev, [idx]: totalSum }));
+                                          }}
+                                          className="w-11 h-6 text-center font-mono text-[11px] font-bold bg-transparent text-cyan-700 dark:text-cyan-300 focus:outline-none"
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
