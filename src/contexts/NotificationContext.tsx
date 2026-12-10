@@ -1,15 +1,19 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { sseManager } from '../lib/sse';
+import { get, post } from '../lib/api';
 import { useAuth } from './AuthContext';
 
 export interface AppNotification {
   id: string;
+  dbId?: number;
   title: string;
   message: string;
   type: 'order' | 'invoice' | 'system' | 'info';
   timestamp: string;
   read: boolean;
   link?: string;
+  actorName?: string | null;
+  actorRole?: string | null;
   metadata?: any;
 }
 
@@ -18,12 +22,13 @@ interface NotificationContextType {
   unreadCount: number;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
+  setDropdownOpen: (isOpen: boolean) => void;
   clearNotifications: () => void;
   removeNotification: (id: string) => void;
   addNotification: (data: Omit<AppNotification, 'id' | 'timestamp' | 'read'> & { id?: string }) => void;
 }
 
-const STORAGE_KEY = 'reliance_realtime_notifications';
+const LEGACY_STORAGE_KEY = 'reliance_realtime_notifications';
 const MAX_NOTIFICATIONS = 50;
 const DEDUP_WINDOW_MS = 5000; // 5-second deduplication threshold for incoming SSE bursts
 
@@ -49,38 +54,58 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // In-memory event deduplication cache: stores unique event keys mapped to arrival timestamps
   const processedEventsRef = useRef<Map<string, number>>(new Map());
+  const isDropdownOpenRef = useRef<boolean>(false);
 
-  // Tracks recent direct invoices for cross-event conversion deduplication
-  const recentInvoicesRef = useRef<Array<{ id: any; amount: number; customer: string; time: number }>>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
 
-  // Load initial persisted notifications safely
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // Ignore local storage parse errors
-    }
-    return [];
-  });
-
-  // Keep localStorage synchronized whenever notifications change
+  // Purge any legacy stale localStorage cache on mount
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications.slice(0, MAX_NOTIFICATIONS)));
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
-      // Storage quota or privacy restriction safeguard
+      // Ignore storage errors
     }
-  }, [notifications]);
+  }, []);
 
-  // Derived unread count
-  const unreadCount = useMemo(() => {
-    return notifications.filter((n) => !n.read).length;
-  }, [notifications]);
+  // Authoritative initial hydration from backend once per authenticated session (ZERO polling)
+  useEffect(() => {
+    if (!isAuthenticated || !token) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await get<any>('/notifications?limit=50');
+        if (cancelled) return;
+        const rows = Array.isArray(res?.notifications) ? res.notifications : [];
+        const mapped: AppNotification[] = rows.map((n: any) => ({
+          id: `db-${n.id}`,
+          dbId: Number(n.id),
+          title: n.title || 'Notification',
+          message: n.message || '',
+          type: n.entityType === 'SALES_ORDER' ? 'order' : 'invoice',
+          timestamp: n.createdAt || new Date().toISOString(),
+          read: Boolean(n.isRead),
+          link: n.entityType === 'SALES_ORDER' ? '/system/orders' : '/system/invoices',
+          actorName: n.actorName || null,
+          actorRole: n.actorRole || null,
+          metadata: n,
+        }));
+        setNotifications(mapped);
+        setUnreadCount(Math.max(0, Number(res?.unreadCount) || 0));
+      } catch (err) {
+        console.error('[NotificationProvider] Failed to hydrate notifications:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, token]);
 
   /**
    * Evaluates whether an incoming event signature was recently processed.
@@ -140,6 +165,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       return [newAlert, ...prev.slice(0, MAX_NOTIFICATIONS - 1)];
     });
+    if (!isDropdownOpenRef.current) {
+      setUnreadCount((c) => c + 1);
+    }
   }, []);
 
   /**
@@ -152,22 +180,36 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   /**
-   * Mark all alerts as read
+   * Mark all alerts as read (optimistic UI reset to 0 + persistent backend timestamp update)
    */
   const markAllAsRead = useCallback(() => {
+    setUnreadCount(0);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    void post('/notifications/mark-read', {}).catch((err) => {
+      console.error('[NotificationProvider] Failed to persist mark-read:', err);
+    });
   }, []);
 
   /**
-   * Clear all notification history
+   * Tracks notification bell dropdown open state and immediately resets unread count to 0 on open
+   */
+  const setDropdownOpen = useCallback(
+    (isOpen: boolean) => {
+      isDropdownOpenRef.current = isOpen;
+      if (isOpen) {
+        markAllAsRead();
+      }
+    },
+    [markAllAsRead]
+  );
+
+  /**
+   * Clear all notification history from view
    */
   const clearNotifications = useCallback(() => {
     setNotifications([]);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    setUnreadCount(0);
+    void post('/notifications/mark-read', {}).catch(() => {});
   }, []);
 
   /**
@@ -199,45 +241,47 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
      */
     const unsubs: Array<() => void> = [];
 
-    // 1. Order Created (with direct invoice cross-event deduplication)
-    const unsubOrderCreated = sseManager.addEventListener('order_created', (payload: any) => {
-      const entityId = payload?.id || payload?.orderNumber || 'unknown';
-      if (isDuplicateEvent(`order_created:${entityId}`)) return;
+    // 0. Authoritative Persisted Notification Created (from Invoice or Presales Order across ALL roles)
+    const unsubNotificationCreated = sseManager.addEventListener('notification_created', (payload: any) => {
+      if (!payload?.id) return;
+      const notifId = `db-${payload.id}`;
+      const isOpen = isDropdownOpenRef.current;
 
-      const orderRef = payload?.orderNumber ? `#${payload.orderNumber}` : (payload?.id ? `#ORD-${payload.id}` : '');
-      const custName = payload?.customerName || payload?.customer?.name || 'Customer';
-      const amount = Number(payload?.totalAmount || 0);
-      const custNorm = custName.trim().toLowerCase();
-
-      /**
-       * Direct Invoice Cross-Event Suppression:
-       * When a cashier creates a direct invoice via POS/Quick Invoice, an order entity
-       * is generated under the hood. If a matching invoice was generated within the last 6 seconds
-       * for the same customer/amount, suppress this presales order alert.
-       */
-      const isDirectInvoiceOrder = recentInvoicesRef.current.some((inv) => {
-        const isRecent = Date.now() - inv.time < 6000;
-        const matchesAmount = amount > 0 && Math.abs(inv.amount - amount) < 0.01;
-        const matchesCustomer = custNorm && inv.customer && inv.customer === custNorm;
-        return isRecent && (matchesAmount || matchesCustomer);
-      });
-
-      if (isDirectInvoiceOrder) {
-        return;
-      }
-
-      addNotification({
-        id: `order-created-${entityId}`,
-        title: `New Presales Order ${orderRef} Added`,
-        message: `Presales order created for ${custName}${amount > 0 ? ` • LKR ${amount.toLocaleString()}` : ''}`,
-        type: 'order',
-        link: '/system/orders',
+      const mapped: AppNotification = {
+        id: notifId,
+        dbId: Number(payload.id),
+        title: payload.title || 'New Notification',
+        message: payload.message || '',
+        type: payload.entityType === 'SALES_ORDER' ? 'order' : 'invoice',
+        timestamp: payload.createdAt || new Date().toISOString(),
+        read: isOpen,
+        link: payload.entityType === 'SALES_ORDER' ? '/system/orders' : '/system/invoices',
+        actorName: payload.actorName || null,
+        actorRole: payload.actorRole || null,
         metadata: payload,
-      });
-    });
-    unsubs.push(unsubOrderCreated);
+      };
 
-    // 2. Order Updated
+      let wasInserted = false;
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === notifId || (n.dbId !== undefined && n.dbId === mapped.dbId))) {
+          return prev;
+        }
+        wasInserted = true;
+        return [mapped, ...prev.slice(0, MAX_NOTIFICATIONS - 1)];
+      });
+
+      if (wasInserted) {
+        if (isOpen) {
+          setUnreadCount(0);
+          void post('/notifications/mark-read', {}).catch(() => {});
+        } else {
+          setUnreadCount((c) => c + 1);
+        }
+      }
+    });
+    unsubs.push(unsubNotificationCreated);
+
+    // 1. Order Updated
     const unsubOrderUpdated = sseManager.addEventListener('order_updated', (payload: any) => {
       const entityId = payload?.id || payload?.orderNumber || 'unknown';
       const status = payload?.status || '';
@@ -272,63 +316,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
     unsubs.push(unsubOrderDeleted);
 
-    // 4. Invoice Created (with retroactive order notification purge)
-    const unsubInvoiceCreated = sseManager.addEventListener('invoice_created', (payload: any) => {
-      const entityId = payload?.id || payload?.invoiceNumber || 'unknown';
-      if (isDuplicateEvent(`invoice_created:${entityId}`)) return;
-
-      const invRef = payload?.invoiceNumber ? `#${payload.invoiceNumber}` : (payload?.id ? `#INV-${payload.id}` : '');
-      const custName = payload?.customerName || payload?.customer?.name || 'Walk-in Customer';
-      const amount = Number(payload?.totalAmount || 0);
-      const custNorm = custName.trim().toLowerCase();
-
-      // Register in recentInvoicesRef to block simultaneous order_created broadcasts
-      recentInvoicesRef.current.push({
-        id: entityId,
-        amount,
-        customer: custNorm,
-        time: Date.now(),
-      });
-
-      // Prune stale invoices from tracking cache
-      if (recentInvoicesRef.current.length > 50) {
-        recentInvoicesRef.current = recentInvoicesRef.current.filter((i) => Date.now() - i.time < 20000);
-      }
-
-      /**
-       * Retroactive Order Alert Purge:
-       * If an order_created alert slipped in moments before this invoice_created frame arrived,
-       * immediately prune that order alert from state to eliminate dual notifications.
-       */
-      setNotifications((prev) =>
-        prev.filter((n) => {
-          if (n.type === 'order') {
-            const isRecent = Math.abs(Date.now() - new Date(n.timestamp).getTime()) < 6000;
-            const orderAmt = Number(n.metadata?.totalAmount || 0);
-            const orderCust = (n.metadata?.customerName || n.metadata?.customer?.name || '').trim().toLowerCase();
-            const matchesAmount = amount > 0 && Math.abs(orderAmt - amount) < 0.01;
-            const matchesCustomer = custNorm && orderCust && orderCust === custNorm;
-
-            if (isRecent && (matchesAmount || matchesCustomer)) {
-              return false;
-            }
-          }
-          return true;
-        })
-      );
-
-      addNotification({
-        id: `invoice-created-${entityId}`,
-        title: `New Invoice ${invRef} Generated`,
-        message: `Bill created for ${custName}${amount > 0 ? ` • LKR ${amount.toLocaleString()}` : ''}`,
-        type: 'invoice',
-        link: '/system/invoices',
-        metadata: payload,
-      });
-    });
-    unsubs.push(unsubInvoiceCreated);
-
-    // 5. Invoice Updated
+    // 3. Invoice Updated (keep transient status updates)
     const unsubInvoiceUpdated = sseManager.addEventListener('invoice_updated', (payload: any) => {
       const entityId = payload?.id || payload?.invoiceNumber || 'unknown';
       const stateSig = `${payload?.paidAmount || ''}:${payload?.isDispatched || ''}`;
@@ -381,6 +369,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         unreadCount,
         markAsRead,
         markAllAsRead,
+        setDropdownOpen,
         clearNotifications,
         removeNotification,
         addNotification,

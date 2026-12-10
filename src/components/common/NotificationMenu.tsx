@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useNotification, type AppNotification } from '../../contexts/NotificationContext';
 import {
@@ -62,12 +62,21 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
     unreadCount,
     markAsRead,
     markAllAsRead,
+    setDropdownOpen,
     clearNotifications,
   } = useNotification();
   const navigate = useNavigate();
+  const [isOpen, setIsOpen] = useState(false);
+
+  const handleOpenChange = (open: boolean) => {
+    setIsOpen(open);
+    setDropdownOpen(open);
+  };
 
   const handleSelectNotification = (item: AppNotification) => {
     markAsRead(item.id);
+    setIsOpen(false);
+    setDropdownOpen(false);
     if (item.link) {
       navigate(item.link);
     }
@@ -97,7 +106,7 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
   };
 
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} open={isOpen} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -223,6 +232,11 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
                   <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400 dark:text-zinc-500">
                     <Clock className="size-2.5 opacity-70" />
                     <span>{getRelativeTimeString(item.timestamp)}</span>
+                    {item.actorRole && (
+                      <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-zinc-800 text-[9px] font-bold uppercase text-slate-600 dark:text-zinc-300">
+                        {item.actorRole}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
