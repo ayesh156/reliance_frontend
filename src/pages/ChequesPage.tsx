@@ -232,7 +232,16 @@ export const ChequesPage: React.FC = () => {
       const res = await get<{ summary: ChequesSummary; cheques: CustomerChequeItem[] }>(
         `/payments/cheques?${params.toString()}`
       );
-      setCheques(Array.isArray(res?.cheques) ? res.cheques : []);
+      const rawCheques = Array.isArray(res?.cheques) ? res.cheques : [];
+      const sortedCheques = [...rawCheques].sort((a: CustomerChequeItem, b: CustomerChequeItem) => {
+        const tA = a.maturityDate ? new Date(a.maturityDate).getTime() : Infinity;
+        const tB = b.maturityDate ? new Date(b.maturityDate).getTime() : Infinity;
+        const safeA = isNaN(tA) ? Infinity : tA;
+        const safeB = isNaN(tB) ? Infinity : tB;
+        if (safeA !== safeB) return safeA - safeB;
+        return (Number(a.id) || 0) - (Number(b.id) || 0);
+      });
+      setCheques(sortedCheques);
       if (res?.summary) setSummary(res.summary);
     } catch (err: any) {
       toast.error(err?.message || 'Failed to load customer cheques');

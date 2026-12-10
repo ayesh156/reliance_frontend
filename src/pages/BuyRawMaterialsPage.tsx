@@ -305,6 +305,7 @@ export const BuyRawMaterialsPage: React.FC = () => {
   const [paymentAmount, setPaymentAmount] = useState<string>('');
   const [settleMethod, setSettleMethod] = useState<string>('CASH');
   const [settleDateTime, setSettleDateTime] = useState<string>(getCurrentLocalISOString());
+  const [settleChequeDate, setSettleChequeDate] = useState<string>('');
   const [settleReference, setSettleReference] = useState<string>('');
   const [isSettling, setIsSettling] = useState<boolean>(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
@@ -678,13 +679,21 @@ export const BuyRawMaterialsPage: React.FC = () => {
       return;
     }
 
+    if (settleMethod === 'CHEQUE' && !settleChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     try {
       setIsSettling(true);
       await post('/buy-raw-materials/settle-payment', {
         purchaseId: settlingPurchase.id,
         amount: payNum,
         paymentMethod: settleMethod,
-        paymentDate: settleDateTime ? new Date(settleDateTime).toISOString() : new Date().toISOString(),
+        chequeDate: settleMethod === 'CHEQUE' ? new Date(settleChequeDate).toISOString() : undefined,
+        paymentDate: settleMethod === 'CHEQUE'
+          ? new Date(settleChequeDate).toISOString()
+          : (settleDateTime ? new Date(settleDateTime).toISOString() : new Date().toISOString()),
         reference: settleReference.trim() || undefined,
       });
 
@@ -692,6 +701,7 @@ export const BuyRawMaterialsPage: React.FC = () => {
       setSettlingPurchase(null);
       setPaymentAmount('');
       setSettleReference('');
+      setSettleChequeDate('');
       fetchPurchases(searchQuery);
     } catch (err: any) {
       toast.error(err.message || 'Payment settlement failed');
@@ -1956,7 +1966,10 @@ export const BuyRawMaterialsPage: React.FC = () => {
                   </label>
                   <SearchableSelect
                     value={settleMethod}
-                    onValueChange={setSettleMethod}
+                    onValueChange={(val) => {
+                      setSettleMethod(val);
+                      if (val === 'CHEQUE') setSettleChequeDate('');
+                    }}
                     options={[
                       { value: 'CASH', label: 'CASH' },
                       { value: 'BANK_TRANSFER', label: 'BANK TRANSFER' },
@@ -1979,6 +1992,20 @@ export const BuyRawMaterialsPage: React.FC = () => {
                   onChange={setSettleDateTime}
                 />
               </div>
+
+              {settleMethod === 'CHEQUE' && (
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    Maturity Date <span className="text-rose-500">*</span>
+                  </label>
+                  <Input
+                    type="date"
+                    value={settleChequeDate}
+                    onChange={(e) => setSettleChequeDate(e.target.value)}
+                    className={`h-9 text-xs ${!settleChequeDate ? 'border-rose-300 dark:border-rose-700' : ''}`}
+                  />
+                </div>
+              )}
 
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">

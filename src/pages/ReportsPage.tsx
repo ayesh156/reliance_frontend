@@ -1122,10 +1122,22 @@ export const ReportsPage: React.FC = () => {
   const summary = reportData?.summary || {};
   const allRows: any[] = useMemo(() => {
     if (activeModule === 'cheques' && reportData) {
-      if (activeChequeTab === 'PENDING') return reportData.pendingCheques || [];
-      if (activeChequeTab === 'REALIZED') return reportData.realizedCheques || [];
-      if (activeChequeTab === 'BOUNCED') return reportData.bouncedCheques || [];
-      return reportData.tableItems || [];
+      const rawCheques =
+        activeChequeTab === 'PENDING'
+          ? (reportData.pendingCheques || [])
+          : activeChequeTab === 'REALIZED'
+          ? (reportData.realizedCheques || [])
+          : activeChequeTab === 'BOUNCED'
+          ? (reportData.bouncedCheques || [])
+          : (reportData.tableItems || []);
+      return [...rawCheques].sort((a: any, b: any) => {
+        const tA = a.chequeDate && a.chequeDate !== '-' ? new Date(a.chequeDate).getTime() : Infinity;
+        const tB = b.chequeDate && b.chequeDate !== '-' ? new Date(b.chequeDate).getTime() : Infinity;
+        const safeA = isNaN(tA) ? Infinity : tA;
+        const safeB = isNaN(tB) ? Infinity : tB;
+        if (safeA !== safeB) return safeA - safeB;
+        return (Number(a.id) || 0) - (Number(b.id) || 0);
+      });
     }
     if (activeModule === 'production') {
       if (isSewnStage && Array.isArray(reportData?.sewnLogItems)) {
@@ -1287,7 +1299,7 @@ export const ReportsPage: React.FC = () => {
    */
   const handleExportChequesExcel = () => {
     if (!reportData) return;
-    const items = activeModule === 'cheques'
+    const rawItems = activeModule === 'cheques'
       ? (activeChequeTab === 'PENDING'
           ? (reportData.pendingCheques || [])
           : activeChequeTab === 'REALIZED'
@@ -1296,6 +1308,15 @@ export const ReportsPage: React.FC = () => {
           ? (reportData.bouncedCheques || [])
           : (reportData.tableItems || []))
       : (reportData.tableItems || []);
+
+    const items = [...rawItems].sort((a: any, b: any) => {
+      const tA = a.chequeDate && a.chequeDate !== '-' ? new Date(a.chequeDate).getTime() : Infinity;
+      const tB = b.chequeDate && b.chequeDate !== '-' ? new Date(b.chequeDate).getTime() : Infinity;
+      const safeA = isNaN(tA) ? Infinity : tA;
+      const safeB = isNaN(tB) ? Infinity : tB;
+      if (safeA !== safeB) return safeA - safeB;
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    });
 
     if (!items.length) {
       toast.error('No cheque records found to export');

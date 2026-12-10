@@ -236,8 +236,18 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
       return;
     }
 
+    if (editMethod === 'CHEQUE' && !editChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     if (entryMethod === 'CHEQUE' && !entryChequeNumber.trim()) {
       toast.warn('Please enter Cheque Number');
+    }
+
+    if (entryMethod === 'CHEQUE' && !entryChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
     }
 
     const newSplit: SplitPaymentItem = {
@@ -289,6 +299,11 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
     const num = parseFloat(editAmount);
     if (isNaN(num) || num <= 0) {
       toast.error('Please enter a valid positive payment amount');
+      return;
+    }
+
+    if (editMethod === 'CHEQUE' && !editChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
       return;
     }
 
@@ -353,10 +368,16 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
       return;
     }
 
-    // Check for missing cheque numbers
+    // Check for missing cheque numbers and enforce required Maturity Date
     for (const split of validSplits) {
-      if (split.method === 'CHEQUE' && Number(split.amount) > 0 && !split.chequeNumber?.trim()) {
-        toast.info(`Please enter Cheque Number for Rs. ${Number(split.amount).toLocaleString()}`);
+      if (split.method === 'CHEQUE' && Number(split.amount) > 0) {
+        if (!split.chequeDate) {
+          toast.error('Maturity Date is required for cheque payments.');
+          return;
+        }
+        if (!split.chequeNumber?.trim()) {
+          toast.info(`Please enter Cheque Number for Rs. ${Number(split.amount).toLocaleString()}`);
+        }
       }
     }
 
@@ -541,12 +562,16 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
                   dark={dark}
                 />
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">Maturity Date (Pass Date)</label>
+                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
+                    Maturity Date <span className="text-rose-500">*</span>
+                  </label>
                   <DatePicker
                     date={parseDateString(entryChequeDate)}
                     onDateChange={(d) => setEntryChequeDate(formatDateToString(d))}
                     placeholder="Select maturity date"
-                    className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl border-amber-200 dark:border-amber-800/60 w-full"
+                    className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                      !entryChequeDate ? 'border-rose-300 dark:border-rose-700' : 'border-amber-200 dark:border-amber-800/60'
+                    }`}
                   />
                 </div>
               </div>
@@ -899,12 +924,16 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
                   dark={dark}
                 />
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">Maturity Date (Pass Date)</label>
+                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
+                    Maturity Date <span className="text-rose-500">*</span>
+                  </label>
                   <DatePicker
                     date={parseDateString(editChequeDate)}
                     onDateChange={(d) => setEditChequeDate(formatDateToString(d))}
                     placeholder="Select maturity date"
-                    className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full"
+                    className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                      !editChequeDate ? 'border-rose-300 dark:border-rose-700' : ''
+                    }`}
                   />
                 </div>
               </div>

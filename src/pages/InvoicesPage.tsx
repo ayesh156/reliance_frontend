@@ -484,6 +484,11 @@ export const InvoicesPage: React.FC = () => {
       }
     }
 
+    if (settleMethod === 'CHEQUE' && !settleChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     const newEntry: StagedPaymentItem = {
       id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       amount: num,
@@ -554,6 +559,10 @@ export const InvoicesPage: React.FC = () => {
 
       let finalRef = settleReference.trim();
       if (settleMethod === 'CHEQUE') {
+        if (!settleChequeDate) {
+          toast.error('Maturity Date is required for cheque payments.');
+          return;
+        }
         const chq = settleReference.trim();
         const bank = settleBankName.trim();
         if (chq || bank) {
@@ -2182,13 +2191,15 @@ export const InvoicesPage: React.FC = () => {
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                      Cheque Maturity Date
+                      Maturity Date <span className="text-rose-500">*</span>
                     </label>
                     <DatePicker
                       date={parseDateString(settleChequeDate)}
                       onDateChange={(d) => setSettleChequeDate(formatDateToString(d))}
                       placeholder="Select maturity date"
-                      className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full"
+                      className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                        !settleChequeDate ? 'border-rose-300 dark:border-rose-700' : ''
+                      }`}
                     />
                   </div>
                 </div>

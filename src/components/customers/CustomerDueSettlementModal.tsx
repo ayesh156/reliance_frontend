@@ -469,6 +469,11 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
       }
     }
 
+    if (quickPayMethod === 'CHEQUE' && !quickChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     const newEntry: StagedSettlementItem = {
       id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       amount: num,
@@ -537,6 +542,10 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
       }
       let finalRef = quickPayRef.trim();
       if (quickPayMethod === 'CHEQUE') {
+        if (!quickChequeDate) {
+          toast.error('Maturity Date is required for cheque payments.');
+          return;
+        }
         const chq = quickChequeNumber.trim() || quickPayRef.trim();
         const bName = quickBankName.trim();
         if (chq || bName) {
@@ -726,6 +735,11 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
       }
     }
 
+    if (payMethod === 'CHEQUE' && !billChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     const newEntry: StagedSettlementItem = {
       id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       amount: num,
@@ -793,6 +807,10 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
       }
       let finalRef = payReference.trim();
       if (payMethod === 'CHEQUE') {
+        if (!billChequeDate) {
+          toast.error('Maturity Date is required for cheque payments.');
+          return;
+        }
         const chq = billChequeNumber.trim() || payReference.trim();
         const bName = billBankName.trim();
         if (chq || bName) {
@@ -1227,13 +1245,15 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                        Cheque Maturity Date
+                        Maturity Date <span className="text-rose-500">*</span>
                       </label>
                       <DatePicker
                         date={parseDateString(quickChequeDate)}
                         onDateChange={(d) => setQuickChequeDate(formatDateToString(d))}
                         placeholder="Select maturity date"
-                        className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full"
+                        className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                          !quickChequeDate ? 'border-rose-300 dark:border-rose-700' : ''
+                        }`}
                       />
                     </div>
                   </div>
@@ -2082,8 +2102,10 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
                               <DatePicker
                                 date={parseDateString(billChequeDate)}
                                 onDateChange={(d) => setBillChequeDate(formatDateToString(d))}
-                                placeholder="Maturity Date"
-                                className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full"
+                                placeholder="Maturity Date *"
+                                className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                                  !billChequeDate ? 'border-rose-300 dark:border-rose-700' : ''
+                                }`}
                               />
                             </div>
                           </div>

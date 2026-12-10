@@ -110,7 +110,16 @@ export interface ChequeLedgerPdfOptions {
  * with an empty string "" to clean up the report.
  */
 export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
-  return rawRows.map((r) => {
+  const sortedRows = [...rawRows].sort((a, b) => {
+    const tA = a.chequeDate && a.chequeDate !== '-' ? new Date(a.chequeDate).getTime() : Infinity;
+    const tB = b.chequeDate && b.chequeDate !== '-' ? new Date(b.chequeDate).getTime() : Infinity;
+    const safeA = isNaN(tA) ? Infinity : tA;
+    const safeB = isNaN(tB) ? Infinity : tB;
+    if (safeA !== safeB) return safeA - safeB;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+
+  return sortedRows.map((r) => {
     const rawStatus = String(r.statusLabel || r.status || '').toUpperCase();
     const isRealized = rawStatus === 'REALIZED' || rawStatus === 'CLEARED' || rawStatus === 'COMPLETE';
     const isReturned = rawStatus === 'BOUNCED' || rawStatus === 'RETURNED';

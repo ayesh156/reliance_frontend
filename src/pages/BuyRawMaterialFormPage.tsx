@@ -131,7 +131,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
   const [notes, setNotes] = useState<string>('');
   // Multi-cheque dynamic split list state
   const [cheques, setCheques] = useState<ChequeEntry[]>([
-    { id: '1', chequeNumber: '', bankName: '', chequeDate: new Date().toISOString().split('T')[0], amount: '' },
+    { id: '1', chequeNumber: '', bankName: '', chequeDate: '', amount: '' },
   ]);
   // Multi-Payment rows state (hydrated on edit, editable on create/edit)
   const [paymentRows, setPaymentRows] = useState<PurchasePaymentRow[]>([]);
@@ -141,6 +141,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
   const [entryDate, setEntryDate] = useState<string>(getCurrentLocalISOString);
   const [entryChequeNumber, setEntryChequeNumber] = useState<string>('');
   const [entryBankName, setEntryBankName] = useState<string>('');
+  const [entryChequeDate, setEntryChequeDate] = useState<string>('');
   const [entryReference, setEntryReference] = useState<string>('');
 
   // Editing state for GRN payment row modal
@@ -150,6 +151,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
   const [editDate, setEditDate] = useState<string>(getCurrentLocalISOString);
   const [editChequeNumber, setEditChequeNumber] = useState<string>('');
   const [editBankName, setEditBankName] = useState<string>('');
+  const [editChequeDate, setEditChequeDate] = useState<string>('');
   const [editReference, setEditReference] = useState<string>('');
 
   // ⭐ Preserve existing payment history ledger when updating notes in Edit Mode
@@ -340,11 +342,16 @@ export const BuyRawMaterialFormPage: React.FC = () => {
       toast.warn('Please enter Cheque Number');
     }
 
+    if (entryMethod === 'CHEQUE' && !entryChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     const newRow: PurchasePaymentRow = {
       id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       method: entryMethod,
       amount: String(num),
-      paymentDate: entryDate || new Date().toISOString().split('T')[0],
+      paymentDate: entryMethod === 'CHEQUE' ? entryChequeDate : (entryDate || new Date().toISOString().split('T')[0]),
       chequeNumber: entryChequeNumber.trim() || undefined,
       bankName: entryBankName.trim() || undefined,
       reference: entryReference.trim() || undefined,
@@ -362,6 +369,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
     setEntryAmount(nextRemaining > 0 ? String(nextRemaining) : '');
     setEntryChequeNumber('');
     setEntryBankName('');
+    setEntryChequeDate('');
     setEntryReference('');
     toast.success(`Payment of Rs. ${num.toLocaleString()} added to purchase`);
   };
@@ -387,6 +395,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
     setEditDate(row.paymentDate || new Date().toISOString().split('T')[0]);
     setEditChequeNumber(row.chequeNumber || '');
     setEditBankName(row.bankName || '');
+    setEditChequeDate(row.method === 'CHEQUE' && row.paymentDate ? String(row.paymentDate).split('T')[0] : '');
     setEditReference(row.reference || '');
   };
 
@@ -399,6 +408,11 @@ export const BuyRawMaterialFormPage: React.FC = () => {
       return;
     }
 
+    if (editMethod === 'CHEQUE' && !editChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     setPaymentRows((prev) => {
       const updated = prev.map((r) =>
         r.id === editingPaymentRow.id
@@ -406,7 +420,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
               ...r,
               method: editMethod,
               amount: String(num),
-              paymentDate: editDate,
+              paymentDate: editMethod === 'CHEQUE' ? editChequeDate : editDate,
               chequeNumber: editChequeNumber.trim() || undefined,
               bankName: editBankName.trim() || undefined,
               reference: editReference.trim() || undefined,
@@ -447,7 +461,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
         id: Date.now().toString() + Math.random().toString().slice(2, 6),
         chequeNumber: '',
         bankName: '',
-        chequeDate: new Date().toISOString().split('T')[0],
+        chequeDate: '',
         amount: '',
       },
     ]);
@@ -461,7 +475,7 @@ export const BuyRawMaterialFormPage: React.FC = () => {
           id: Date.now().toString(),
           chequeNumber: '',
           bankName: '',
-          chequeDate: new Date().toISOString().split('T')[0],
+          chequeDate: '',
           amount: '',
         },
       ];
@@ -557,6 +571,14 @@ export const BuyRawMaterialFormPage: React.FC = () => {
       let resolvedPaidAmount = 0;
 
       if (paymentRows.length > 0) {
+        const missingChequeDate = paymentRows.some(
+          (r) => r.method === 'CHEQUE' && (Number(r.amount) > 0 || r.chequeNumber) && !r.paymentDate
+        );
+        if (missingChequeDate) {
+          toast.error('Maturity Date is required for cheque payments.');
+          setIsSubmitting(false);
+          return;
+        }
         resolvedPayments = paymentRows
           .filter((r) => Number(r.amount) > 0 || r.reference || r.chequeNumber)
           .map((r) => ({
@@ -579,8 +601,13 @@ export const BuyRawMaterialFormPage: React.FC = () => {
 
         resolvedPaidAmount = resolvedPayments.reduce((sum, p) => sum + p.amount, 0);
       } else if (paymentMethod === 'CHEQUE') {
-        resolvedCheques = cheques
-          .filter((c) => Number(c.amount) > 0 || c.chequeNumber.trim() !== '')
+        const activeCheques = cheques.filter((c) => Number(c.amount) > 0 || c.chequeNumber.trim() !== '');
+        if (activeCheques.some((c) => !c.chequeDate)) {
+          toast.error('Maturity Date is required for cheque payments.');
+          setIsSubmitting(false);
+          return;
+        }
+        resolvedCheques = activeCheques
           .map((c) => ({
             chequeNumber: c.chequeNumber.trim(),
             bankName: c.bankName.trim(),
@@ -1185,6 +1212,19 @@ export const BuyRawMaterialFormPage: React.FC = () => {
                     placeholder="Bank & Branch Name (e.g. Commercial Bank)"
                     className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl border-amber-200 dark:border-amber-800/60"
                   />
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
+                      Maturity Date <span className="text-rose-500">*</span>
+                    </label>
+                    <DatePicker
+                      date={entryChequeDate ? new Date(entryChequeDate) : undefined}
+                      onDateChange={(d) => setEntryChequeDate(d ? d.toISOString().split('T')[0] : '')}
+                      placeholder="Select maturity date"
+                      className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                        !entryChequeDate ? 'border-rose-300 dark:border-rose-700' : 'border-amber-200 dark:border-amber-800/60'
+                      }`}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1558,6 +1598,19 @@ export const BuyRawMaterialFormPage: React.FC = () => {
                     onChange={(e) => setEditBankName(e.target.value)}
                     placeholder="e.g. Commercial Bank"
                     className="h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
+                    Maturity Date <span className="text-rose-500">*</span>
+                  </label>
+                  <DatePicker
+                    date={editChequeDate ? new Date(editChequeDate) : undefined}
+                    onDateChange={(d) => setEditChequeDate(d ? d.toISOString().split('T')[0] : '')}
+                    placeholder="Select maturity date"
+                    className={`h-10 text-xs bg-white dark:bg-zinc-900 rounded-xl w-full ${
+                      !editChequeDate ? 'border-rose-300 dark:border-rose-700' : ''
+                    }`}
                   />
                 </div>
               </div>

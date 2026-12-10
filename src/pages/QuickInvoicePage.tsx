@@ -209,7 +209,7 @@ export const QuickInvoicePage: React.FC = () => {
   const [splitModalInitialMethod, setSplitModalInitialMethod] = useState<SplitMethod>('CASH');
   const [splitPayments, setSplitPayments] = useState<SplitPaymentItem[]>([]);
   const [cheques, setCheques] = useState<ChequeEntry[]>([
-    { id: '1', chequeNumber: '', bankName: '', chequeDate: new Date().toISOString().split('T')[0], amount: '' },
+    { id: '1', chequeNumber: '', bankName: '', chequeDate: '', amount: '' },
   ]);
   const [isPrintingSplitReceipt, setIsPrintingSplitReceipt] = useState<boolean>(false);
 
@@ -905,7 +905,7 @@ export const QuickInvoicePage: React.FC = () => {
         // Reset payment tenders for cashier settlement
         setClientGivenCash('');
         setSplitPayments([]);
-        setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: new Date().toISOString().split('T')[0], amount: '' }]);
+        setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: '', amount: '' }]);
         setPaymentMethod('CREDIT');
 
         // 4. Hydrate Line Items and their specific discount properties cleanly matching CartItem schema
@@ -1941,7 +1941,7 @@ export const QuickInvoicePage: React.FC = () => {
         id: Date.now().toString() + Math.random().toString().slice(2, 6),
         chequeNumber: '',
         bankName: '',
-        chequeDate: new Date().toISOString().split('T')[0],
+        chequeDate: '',
         amount: '',
       },
     ]);
@@ -1955,7 +1955,7 @@ export const QuickInvoicePage: React.FC = () => {
           id: Date.now().toString(),
           chequeNumber: '',
           bankName: '',
-          chequeDate: new Date().toISOString().split('T')[0],
+          chequeDate: '',
           amount: '',
         },
       ];
@@ -2211,18 +2211,24 @@ export const QuickInvoicePage: React.FC = () => {
             id: s.id,
             method: s.method,
             amount: Number(s.amount) || 0,
-            date: s.date,
+            date: s.method === 'CHEQUE' ? (s.chequeDate || '') : s.date,
+            chequeDate: s.chequeDate || undefined,
             chequeNumber: s.chequeNumber?.trim() || undefined,
             bankName: s.bankName?.trim() || undefined,
             reference: s.reference?.trim() || undefined,
           }));
 
         const chqList = resolvedSplitPayments.filter((s) => s.method === 'CHEQUE');
+        if (chqList.some((c) => !c.chequeDate)) {
+          toast.error('Maturity Date is required for cheque payments.');
+          setSubmitting(false);
+          return;
+        }
         if (chqList.length > 0) {
           resolvedCheques = chqList.map((c) => ({
             chequeNumber: c.chequeNumber || '',
             bankName: c.bankName || '',
-            chequeDate: c.date,
+            chequeDate: c.chequeDate,
             amount: c.amount,
           }));
         }
@@ -2230,8 +2236,13 @@ export const QuickInvoicePage: React.FC = () => {
         resolvedTendered = totalSplitAmount;
         resolvedPaid = Math.min(effectivePayableTotal, totalSplitAmount);
       } else if (paymentMethod === 'CHEQUE') {
-        resolvedCheques = cheques
-          .filter((c) => Number(c.amount) > 0 || c.chequeNumber.trim() !== '')
+        const activeCheques = cheques.filter((c) => Number(c.amount) > 0 || c.chequeNumber.trim() !== '');
+        if (activeCheques.some((c) => !c.chequeDate)) {
+          toast.error('Maturity Date is required for cheque payments.');
+          setSubmitting(false);
+          return;
+        }
+        resolvedCheques = activeCheques
           .map((c) => ({
             chequeNumber: c.chequeNumber.trim(),
             bankName: c.bankName.trim(),
@@ -3807,7 +3818,7 @@ export const QuickInvoicePage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setSplitPayments([]);
-                      setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: new Date().toISOString().split('T')[0], amount: '' }]);
+                      setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: '', amount: '' }]);
                       setPaymentMethod('CASH');
                       setClientGivenCash(String(total));
                     }}
@@ -4884,7 +4895,7 @@ export const QuickInvoicePage: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setSplitPayments([]);
-                          setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: new Date().toISOString().split('T')[0], amount: '' }]);
+                          setCheques([{ id: '1', chequeNumber: '', bankName: '', chequeDate: '', amount: '' }]);
                           setPaymentMethod('CASH');
                           setClientGivenCash(String(total));
                         }}

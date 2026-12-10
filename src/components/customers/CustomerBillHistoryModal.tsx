@@ -920,6 +920,11 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       return;
     }
 
+    if (editMethod === 'CHEQUE' && !editChequeDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     setIsSubmittingEdit(true);
     try {
       const resolvedDateTime = editDate ? new Date(editDate) : new Date();
@@ -1261,37 +1266,44 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
         <DialogContent
-          className="w-full max-w-lg sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-hidden flex flex-col p-0 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl"
+          className="w-[calc(100vw-1rem)] sm:w-full max-w-4xl h-[92vh] max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl"
         >
-          {/* Compressed Top Profile Header & Micro KPI Strip (Maximized Mobile Viewport) */}
-          <div className="p-2.5 sm:p-4 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/70 shrink-0 space-y-2">
-            <DialogHeader className="space-y-1">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                {/* Customer Name, Type Badge & ID */}
-                <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                  <Badge
-                    variant="outline"
-                    className={`text-[9px] px-1.5 py-0 font-bold ${
-                      customer?.type === 'WHOLESALE'
-                        ? 'border-blue-500/30 text-blue-600 bg-blue-500/10'
-                        : 'border-emerald-500/30 text-emerald-600 bg-emerald-500/10'
-                    }`}
-                  >
-                    {customer?.type || 'RETAIL'}
-                  </Badge>
-                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
-                    {customer?.name || 'Customer'}
-                  </DialogTitle>
-                  <span className="text-[11px] text-slate-400 dark:text-zinc-500 font-mono">
-                    #{customer?.id}
-                  </span>
-                  <DialogDescription className="sr-only">
-                    Customer profile details, contact information, credit limits, and full invoice billing history.
-                  </DialogDescription>
-                </div>
+          {/* Ultra-Slim Fixed Top Bar: Customer Name, Type Badge & ID only (keeps full modal height for scrolling) */}
+          <div className="px-3 sm:px-5 py-2.5 pr-10 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/70 shrink-0">
+            <DialogHeader className="space-y-0">
+              <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                <Badge
+                  variant="outline"
+                  className={`text-[9px] px-1.5 py-0 font-bold ${
+                    customer?.type === 'WHOLESALE'
+                      ? 'border-blue-500/30 text-blue-600 bg-blue-500/10'
+                      : 'border-emerald-500/30 text-emerald-600 bg-emerald-500/10'
+                  }`}
+                >
+                  {customer?.type || 'RETAIL'}
+                </Badge>
+                <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                  {customer?.name || 'Customer'}
+                </DialogTitle>
+                <span className="text-[11px] text-slate-400 dark:text-zinc-500 font-mono">
+                  #{customer?.id}
+                </span>
+                <DialogDescription className="sr-only">
+                  Customer profile details, contact information, credit limits, and full invoice billing history.
+                </DialogDescription>
+              </div>
+            </DialogHeader>
+          </div>
 
-                {/* Compact Single-Line Horizontal Action Strip */}
-                <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          {/* Unified Full-Modal Scrollable Body (Profile Actions, KPIs, Filters, Invoices & Cheques) */}
+          <div
+            data-vaul-no-drag=""
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 py-3 space-y-3"
+            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }}
+          >
+            {/* Profile Action Strip + Contact Metadata + 4 KPI Cards */}
+            <div className="p-2.5 sm:p-3.5 rounded-xl border border-slate-200/70 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 space-y-2">
+              <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
                   {customer?.phone && (
                     <Button
                       size="sm"
@@ -1347,74 +1359,72 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     </Button>
                   )}
                 </div>
-              </div>
-            </DialogHeader>
 
-            {/* Streamlined Single-Line Metadata Row (Phone, Address, NIC) */}
-            <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
-              <div className="flex items-center gap-1 shrink-0 font-medium">
-                <Phone className="size-3 text-slate-400" />
-                <span className="font-mono text-slate-800 dark:text-zinc-200 font-bold">{customer?.phone || 'No phone'}</span>
+              {/* Streamlined Single-Line Metadata Row (Phone, Address, NIC) */}
+              <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                <div className="flex items-center gap-1 shrink-0 font-medium">
+                  <Phone className="size-3 text-slate-400" />
+                  <span className="font-mono text-slate-800 dark:text-zinc-200 font-bold">{customer?.phone || 'No phone'}</span>
+                </div>
+                {(customer?.address || customer?.city) && (
+                  <div className="flex items-center gap-1 truncate max-w-[200px] sm:max-w-none">
+                    <MapPin className="size-3 text-slate-400 shrink-0" />
+                    <span className="truncate">{customer.address || ''}{customer.city ? `, ${customer.city}` : ''}</span>
+                  </div>
+                )}
+                {customer?.nic && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <CreditCard className="size-3 text-slate-400" />
+                    <span className="font-mono">{customer.nic}</span>
+                  </div>
+                )}
               </div>
-              {(customer?.address || customer?.city) && (
-                <div className="flex items-center gap-1 truncate max-w-[200px] sm:max-w-none">
-                  <MapPin className="size-3 text-slate-400 shrink-0" />
-                  <span className="truncate">{customer.address || ''}{customer.city ? `, ${customer.city}` : ''}</span>
-                </div>
-              )}
-              {customer?.nic && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <CreditCard className="size-3 text-slate-400" />
-                  <span className="font-mono">{customer.nic}</span>
-                </div>
-              )}
-            </div>
 
-            {/* Micro KPI Metric Cards (Slim 4-Column Strip / Compact 2x2 Grid) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs pt-0.5">
-              <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Credit Limit</span>
-                <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
-                  Rs. {Number(customer?.creditLimit || 0).toLocaleString()}
-                </span>
-              </div>
-              <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Invoices</span>
-                <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
-                  {invoices.length}
-                </span>
-              </div>
-              <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
-                <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Total Billed</span>
-                <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
-                  Rs. {totalBilled.toLocaleString()}
-                </span>
-              </div>
-              <div
-                className={`p-1.5 sm:p-2 rounded-lg border shadow-2xs ${
-                  effectiveOutstanding > 0
-                    ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
-                    : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60'
-                }`}
-              >
-                <span className="text-[10px] text-slate-500 dark:text-zinc-400 uppercase font-semibold block leading-tight">
-                  Outstanding Due
-                </span>
-                <span
-                  className={`font-black font-mono text-xs sm:text-sm ${
+              {/* Micro KPI Metric Cards (Slim 4-Column Strip / Compact 2x2 Grid) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs pt-0.5">
+                <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Credit Limit</span>
+                  <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
+                    Rs. {Number(customer?.creditLimit || 0).toLocaleString()}
+                  </span>
+                </div>
+                <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Invoices</span>
+                  <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
+                    {invoices.length}
+                  </span>
+                </div>
+                <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-zinc-800/80 border border-slate-200/70 dark:border-zinc-700/60 shadow-2xs">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block leading-tight">Total Billed</span>
+                  <span className="font-bold text-slate-900 dark:text-white font-mono text-xs sm:text-sm">
+                    Rs. {totalBilled.toLocaleString()}
+                  </span>
+                </div>
+                <div
+                  className={`p-1.5 sm:p-2 rounded-lg border shadow-2xs ${
                     effectiveOutstanding > 0
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-emerald-600 dark:text-emerald-400'
+                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
+                      : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60'
                   }`}
                 >
-                  Rs. {effectiveOutstanding.toLocaleString()}
-                </span>
+                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 uppercase font-semibold block leading-tight">
+                    Outstanding Due
+                  </span>
+                  <span
+                    className={`font-black font-mono text-xs sm:text-sm ${
+                      effectiveOutstanding > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    Rs. {effectiveOutstanding.toLocaleString()}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Filter Controls Tray */}
-          <div className="p-3 sm:px-5 border-b border-slate-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+            {/* Filter Controls Tray (Scrolls cleanly with modal body) */}
+            <div className="py-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             {/* Quick Filter Pills */}
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
               {(
@@ -1474,8 +1484,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             </div>
           </div>
 
-          {/* Invoices List Container - Dedicated Flex Scroll Area (Never collides with Cheques Tray or Footer) */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-4 space-y-2">
+            {/* Invoices List Container (No nested scroll box — flows seamlessly inside unified modal scroll) */}
+            <div className="space-y-2">
             {activeFilter === 'RECEIPTS' ? (
               <div className="space-y-3 pb-4">
                 {/* Master Receipts Date Range Filter Bar */}
@@ -2070,16 +2080,56 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             )}
           </div>
 
-          {/* Collapsible Upcoming & Realizable Cheques Tray (Normal flow shrink-0 above Footer — zero overlap) */}
+          {/* Collapsible Upcoming & Realizable Cheques Section (Inside unified scroll body) */}
           {customerCheques.length > 0 && (
-            <div className="shrink-0 border-t border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 transition-all flex flex-col justify-end">
-              {/* Collapsible Cheques Scrollable Tray - Rendered ABOVE the header button so it opens UPWARDS */}
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 overflow-hidden transition-all">
+              {/* Accordion Header Strip Trigger */}
+              <button
+                type="button"
+                onClick={() => setIsChequesExpanded((prev) => !prev)}
+                className="w-full px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer pointer-events-auto select-none bg-transparent hover:bg-indigo-100/60 dark:hover:bg-indigo-900/40 transition-colors text-left"
+                title="Click to expand/collapse upcoming customer cheques"
+                aria-expanded={isChequesExpanded}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="p-1 rounded-md bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 shrink-0">
+                    <FileText className="size-3.5" />
+                  </div>
+                  <span className="font-bold text-xs text-indigo-950 dark:text-indigo-100 truncate">
+                    Upcoming / Realizable Cheques
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-bold border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 shrink-0"
+                  >
+                    {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').length} Pending
+                  </Badge>
+                </div>
+
+                <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs">
+                  <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono">
+                    <span className="text-slate-500 dark:text-zinc-400">Pending:</span>
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                      Rs. {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').reduce((s, c) => s + c.amount, 0).toLocaleString()}
+                    </span>
+                    <span className="text-slate-300 dark:text-zinc-700">•</span>
+                    <span className="text-slate-500 dark:text-zinc-400">Realized:</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                      Rs. {customerCheques.filter((c) => c.statusLabel === 'REALIZED').reduce((s, c) => s + c.amount, 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 shrink-0">
+                    {isChequesExpanded ? (
+                      <ChevronUp className="size-4 transition-transform duration-200" />
+                    ) : (
+                      <ChevronDown className="size-4 transition-transform duration-200" />
+                    )}
+                  </div>
+                </div>
+              </button>
+
               {isChequesExpanded && (
-                <div
-                  data-vaul-no-drag=""
-                  className="w-full max-h-[32vh] sm:max-h-[38vh] overflow-y-auto overscroll-contain p-2.5 space-y-2 border-b border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-zinc-950/95 shadow-inner"
-                  style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }}
-                >
+                <div className="w-full p-2.5 space-y-2 border-t border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-zinc-950/95">
                   {customerCheques.map((chq, i) => {
                     const isPending = chq.statusLabel === 'PENDING' && chq.status !== 'BOUNCED';
                     const isRealized = chq.statusLabel === 'REALIZED';
@@ -2193,55 +2243,11 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   })}
                 </div>
               )}
-
-              {/* Accordion Header Strip Trigger (Always pinned at the bottom) */}
-              <button
-                type="button"
-                onClick={() => setIsChequesExpanded((prev) => !prev)}
-                className="w-full px-3.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2.5 cursor-pointer pointer-events-auto select-none bg-transparent hover:bg-indigo-100/60 dark:hover:bg-indigo-900/40 transition-colors text-left"
-                title="Click to expand/collapse upcoming customer cheques"
-                aria-expanded={isChequesExpanded}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="p-1 rounded-md bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 shrink-0">
-                    <FileText className="size-3.5" />
-                  </div>
-                  <span className="font-bold text-xs text-indigo-950 dark:text-indigo-100 truncate">
-                    Upcoming / Realizable Cheques
-                  </span>
-                  <Badge
-                    variant="outline"
-                    className="text-[10px] font-bold border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 shrink-0"
-                  >
-                    {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').length} Pending
-                  </Badge>
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs">
-                  <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono">
-                    <span className="text-slate-500 dark:text-zinc-400">Pending:</span>
-                    <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                      Rs. {customerCheques.filter((c) => c.statusLabel === 'PENDING' && c.status !== 'BOUNCED').reduce((s, c) => s + c.amount, 0).toLocaleString()}
-                    </span>
-                    <span className="text-slate-300 dark:text-zinc-700">•</span>
-                    <span className="text-slate-500 dark:text-zinc-400">Realized:</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                      Rs. {customerCheques.filter((c) => c.statusLabel === 'REALIZED').reduce((s, c) => s + c.amount, 0).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 shrink-0">
-                    {isChequesExpanded ? (
-                      <ChevronDown className="size-4 transition-transform duration-200" />
-                    ) : (
-                      <ChevronUp className="size-4 transition-transform duration-200" />
-                    )}
-                  </div>
-                </div>
-              </button>
             </div>
           )}
+          </div>
 
-          {/* Modal Footer - Normal Flex Bottom (Strictly below Upcoming Cheques Tray) */}
+          {/* Modal Footer - Compact Fixed Bottom */}
           <div className="shrink-0 p-3 sm:p-4 border-t border-slate-100 dark:border-zinc-800 bg-white dark:bg-zinc-950 flex items-center justify-between gap-2">
             <Button variant="outline" size="sm" onClick={onClose} className="h-8 text-xs">
               Close
@@ -2375,13 +2381,17 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   <div className="grid grid-cols-2 gap-2.5 items-end">
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 block mb-1">
-                        Maturity Date
+                        Maturity Date <span className="text-rose-500">*</span>
                       </label>
                       <DatePicker
                         date={parseDateToObj(editChequeDate)}
                         onDateChange={(d) => setEditChequeDate(formatDateToYMD(d))}
                         placeholder="Select maturity date"
-                        className="h-9 text-xs border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 flex items-center"
+                        className={`h-9 text-xs bg-white dark:bg-zinc-950 flex items-center ${
+                          !editChequeDate
+                            ? 'border-rose-300 dark:border-rose-700'
+                            : 'border-slate-200 dark:border-zinc-800'
+                        }`}
                       />
                     </div>
                     <div>

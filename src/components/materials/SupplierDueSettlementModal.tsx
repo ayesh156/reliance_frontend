@@ -222,6 +222,11 @@ export const SupplierDueSettlementModal: React.FC<SupplierDueSettlementModalProp
       return;
     }
 
+    if (editMethod === 'CHEQUE' && !editDate) {
+      toast.error('Maturity Date is required for cheque payments.');
+      return;
+    }
+
     setIsSubmittingEdit(true);
     try {
       const resolvedDateTime = editDate ? new Date(editDate) : new Date();
@@ -277,6 +282,11 @@ export const SupplierDueSettlementModal: React.FC<SupplierDueSettlementModalProp
 
     if (numericAmount > bill.dueAmount) {
       toast.error(`Maximum payable amount is Rs. ${bill.dueAmount.toFixed(2)}`);
+      return;
+    }
+
+    if (payMethod === 'CHEQUE' && !payDate) {
+      toast.error('Maturity Date is required for cheque payments.');
       return;
     }
 
@@ -471,7 +481,14 @@ export const SupplierDueSettlementModal: React.FC<SupplierDueSettlementModalProp
                           </label>
                           <SearchableSelect
                             value={payMethod}
-                            onValueChange={(val) => setPayMethod(val)}
+                            onValueChange={(val) => {
+                              setPayMethod(val);
+                              if (val === 'CHEQUE') {
+                                setPayDate('');
+                              } else if (!payDate) {
+                                setPayDate(getCurrentLocalISOString());
+                              }
+                            }}
                             options={[
                               {
                                 value: 'CASH',
@@ -712,7 +729,14 @@ export const SupplierDueSettlementModal: React.FC<SupplierDueSettlementModalProp
                   </label>
                   <SearchableSelect
                     value={editMethod}
-                    onValueChange={setEditMethod}
+                    onValueChange={(val) => {
+                      setEditMethod(val);
+                      if (val === 'CHEQUE') {
+                        setEditDate('');
+                      } else if (!editDate) {
+                        setEditDate(getCurrentLocalISOString());
+                      }
+                    }}
                     options={[
                       { value: 'CASH', label: 'Cash', icon: <Banknote className="size-3.5 text-emerald-500" /> },
                       { value: 'CARD', label: 'Credit/Debit Card', icon: <CreditCard className="size-3.5 text-blue-500" /> },
