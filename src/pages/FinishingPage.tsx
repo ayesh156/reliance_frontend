@@ -228,16 +228,20 @@ export const FinishingPage: React.FC = () => {
     setActiveDatePreset('all');
   };
 
-  // Product Filter Combobox Options
+  // Product Filter Combobox Options (indexed by Name, Style/SearchKey, Variant SKUs & Barcodes)
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => {
     return [
       { value: 'ALL', label: 'All Products', icon: <Layers className="size-3.5 text-slate-400" /> },
-      ...products.map((p) => {
+      ...products.map((p: any) => {
         const rawImg = p.images?.[0]?.imageUrl;
         const resolvedUrl = rawImg ? getProductImageUrl(rawImg) : undefined;
+        const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+        const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
         return {
           value: String(p.id),
           label: p.name,
+          subLabel: skus.length > 0 ? `SKU: ${skus.join(', ')}` : undefined,
+          keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
           imageUrl: resolvedUrl,
           icon: <Shirt className="size-3.5 text-slate-400" />,
         };

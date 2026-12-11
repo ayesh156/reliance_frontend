@@ -326,6 +326,9 @@ export const ReportsPage: React.FC = () => {
   const [selectedProductionBatch, setSelectedProductionBatch] = useState<any | null>(null);
   const [isProductionBatchModalOpen, setIsProductionBatchModalOpen] = useState<boolean>(false);
   const [productionStageFilter, setProductionStageFilter] = useState<string>(() => searchParams.get('stage') || 'ALL STAGES');
+  const [productionProductId, setProductionProductId] = useState<string>(() =>
+    searchParams.get('section') === 'production' ? (searchParams.get('productId') || 'ALL') : 'ALL'
+  );
   const [finishingActionFilter, setFinishingActionFilter] = useState<'ALL' | 'IRON' | 'PACK'>('ALL');
   const [sewnStyleFilter, setSewnStyleFilter] = useState<string>('ALL');
   const [productionViewMode, setProductionViewMode] = useState<StageViewMode>(() =>
@@ -376,6 +379,9 @@ export const ReportsPage: React.FC = () => {
       if (productionStageFilter && productionStageFilter !== 'ALL STAGES') {
         nextParams.set('stage', productionStageFilter);
       }
+      if (productionProductId && productionProductId !== 'ALL') {
+        nextParams.set('productId', productionProductId);
+      }
       if (productionViewMode === 'active') {
         nextParams.set('viewMode', 'active');
       }
@@ -420,6 +426,7 @@ export const ReportsPage: React.FC = () => {
     selectedUserId,
     customRange,
     productionStageFilter,
+    productionProductId,
     productionViewMode,
     activeChequeTab,
     selectedProductShopId,
@@ -493,6 +500,9 @@ export const ReportsPage: React.FC = () => {
     if (activeModule === 'production') {
       if (productionStageFilter && productionStageFilter !== 'ALL STAGES') {
         params.set('stage', productionStageFilter);
+      }
+      if (productionProductId && productionProductId !== 'ALL') {
+        params.set('productId', productionProductId);
       }
       params.set('viewMode', productionViewMode);
     }
@@ -577,7 +587,7 @@ export const ReportsPage: React.FC = () => {
     fetchReport();
     setSearchQuery('');
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionProductId, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -779,6 +789,7 @@ export const ReportsPage: React.FC = () => {
         'Product',
         'Style Code',
         'Shop / Customer',
+        'Sale Date',
         'Town',
         'Phone',
         'Invoices',
@@ -788,7 +799,6 @@ export const ReportsPage: React.FC = () => {
         'Net Qty',
         'Share %',
         'Net Value (Rs.)',
-        'Last Date',
       ];
 
       const rows: any[][] = [];
@@ -803,6 +813,10 @@ export const ReportsPage: React.FC = () => {
           const ret = Number(s.returnedQty || 0);
           const net = Number(s.netQty || 0);
           const val = Number(s.netValue || 0);
+          const saleDateStr =
+            Array.isArray(s.saleDates) && s.saleDates.length > 0
+              ? s.saleDates.join(', ')
+              : String(s.saleDateText || s.lastPurchaseDate || '-');
           grandSold += sold;
           grandRet += ret;
           grandNet += net;
@@ -812,6 +826,7 @@ export const ReportsPage: React.FC = () => {
             String(group.productName || '-'),
             String(group.styleCode || '-'),
             String(s.shopName || 'Walk-in Customer'),
+            saleDateStr,
             String(s.town || '-'),
             String(s.phone || '-'),
             String(Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers.join(', ') : ''),
@@ -821,7 +836,6 @@ export const ReportsPage: React.FC = () => {
             net,
             `${Number(s.sharePercent || 0).toFixed(1)}%`,
             val,
-            String(s.lastPurchaseDate || '-'),
           ]);
         }
 
@@ -832,6 +846,7 @@ export const ReportsPage: React.FC = () => {
           `${group.totalShops} ${group.totalShops === 1 ? 'Shop' : 'Shops'}`,
           '',
           '',
+          '',
           `${group.totalInvoices} Inv`,
           '',
           Number(group.totalSoldQty || 0),
@@ -839,7 +854,6 @@ export const ReportsPage: React.FC = () => {
           Number(group.totalNetQty || 0),
           '100.0%',
           Number(group.totalNetValue || 0),
-          '',
         ]);
       }
 
@@ -851,12 +865,12 @@ export const ReportsPage: React.FC = () => {
         '',
         '',
         '',
+        '',
         grandSold,
         grandRet,
         grandNet,
         '100.0%',
         grandVal,
-        '',
       ];
 
       const startTag = formatLocalYMD(reportData?.dateFilter?.startDate);
@@ -868,10 +882,10 @@ export const ReportsPage: React.FC = () => {
         headers,
         rows,
         footerRow,
-        textColumns: [0, 1, 2, 3, 4, 5, 6, 10, 12],
-        integerColumns: [7, 8, 9],
-        currencyColumns: [11],
-        minColWidths: [24, 14, 24, 14, 14, 24, 22, 10, 12, 10, 10, 16, 12],
+        textColumns: [0, 1, 2, 3, 4, 5, 6, 7, 11],
+        integerColumns: [8, 9, 10],
+        currencyColumns: [12],
+        minColWidths: [24, 14, 24, 16, 14, 14, 24, 22, 10, 12, 10, 10, 16],
       });
       toast.success(`Shop Distribution Excel exported (${filteredProductGroups.length} products)!`);
     } catch (err: any) {
@@ -1174,13 +1188,26 @@ export const ReportsPage: React.FC = () => {
           toast.success('Daily Sewn Output PDF downloaded successfully!');
           return;
         }
-        const dynamicFilename = buildProductionExportFilename(
+        const selectedProdName =
+          productionProductId !== 'ALL'
+            ? reportData?.selectedProductName ||
+              (reportData?.productsList || []).find((p: any) => String(p.id) === productionProductId)?.name ||
+              'Selected Product'
+            : 'All Products';
+        const prodSlug =
+          productionProductId !== 'ALL'
+            ? `-${selectedProdName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+            : '';
+        const baseDynamicFilename = buildProductionExportFilename(
           productionStageFilter,
           productionViewMode,
           reportData.dateFilter?.startDate,
           reportData.dateFilter?.endDate,
           'pdf'
         );
+        const dynamicFilename = prodSlug
+          ? baseDynamicFilename.replace(/\.pdf$/i, `${prodSlug}.pdf`)
+          : baseDynamicFilename;
         await generateGarmentProductionPdf(
           {
             ...reportData,
@@ -1191,6 +1218,7 @@ export const ReportsPage: React.FC = () => {
             generatedBy: user?.name ? `${user.name} (${user.role || 'Staff'})` : undefined,
             stageFilter: productionStageFilter,
             viewMode: productionViewMode,
+            productName: selectedProdName,
             filename: dynamicFilename,
           }
         );
@@ -1455,13 +1483,20 @@ export const ReportsPage: React.FC = () => {
         return '';
       });
 
-      const dynamicExcelFilename = buildProductionExportFilename(
+      const prodSlug =
+        productionProductId !== 'ALL' && reportData?.selectedProductName
+          ? `-${String(reportData.selectedProductName).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+          : '';
+      const baseExcelFilename = buildProductionExportFilename(
         productionStageFilter,
         productionViewMode,
         reportData?.dateFilter?.startDate,
         reportData?.dateFilter?.endDate,
         'xlsx'
       );
+      const dynamicExcelFilename = prodSlug
+        ? baseExcelFilename.replace(/\.xlsx$/i, `${prodSlug}.xlsx`)
+        : baseExcelFilename;
 
       exportToXlsx({
         filename: dynamicExcelFilename,
@@ -1750,14 +1785,33 @@ export const ReportsPage: React.FC = () => {
 
   const sewnStyleOptions = useMemo<SearchableSelectOption[]>(() => {
     const raw = Array.isArray(reportData?.sewnLogItems) ? reportData.sewnLogItems : [];
-    const seen = new Map<string, string>();
+    const seen = new Map<string, { label: string; skus: Set<string> }>();
     for (const r of raw) {
-      if (r.productId && !seen.has(String(r.productId))) {
-        seen.set(String(r.productId), r.garmentName || r.productName || `Style #${r.productId}`);
+      if (r.productId) {
+        const key = String(r.productId);
+        const existing = seen.get(key);
+        if (!existing) {
+          const skus = new Set<string>();
+          if (r.sku) skus.add(String(r.sku));
+          seen.set(key, {
+            label: r.garmentName || r.productName || `Style #${r.productId}`,
+            skus,
+          });
+        } else if (r.sku) {
+          existing.skus.add(String(r.sku));
+        }
       }
     }
     const opts: SearchableSelectOption[] = [{ value: 'ALL', label: 'All Styles / Garments' }];
-    seen.forEach((label, value) => opts.push({ value, label }));
+    seen.forEach((info, value) => {
+      const skuList = Array.from(info.skus);
+      opts.push({
+        value,
+        label: info.label,
+        subLabel: skuList.length > 0 ? `SKU: ${skuList.join(', ')}` : undefined,
+        keywords: [info.label, ...skuList],
+      });
+    });
     return opts;
   }, [reportData?.sewnLogItems]);
 
@@ -3104,14 +3158,19 @@ export const ReportsPage: React.FC = () => {
                       id: number;
                       name: string;
                       styleCode?: string;
+                      skus?: string[];
+                      barcodes?: string[];
+                      skuText?: string;
                       periodQty?: number;
                     }>).map((p) => ({
                       value: String(p.id),
                       label: `${p.name}${p.periodQty ? ` — ${p.periodQty} pcs` : ''}`,
+                      subLabel: p.skuText ? `SKU: ${p.skuText}` : p.styleCode ? `Style: ${p.styleCode}` : undefined,
+                      keywords: [p.name, p.styleCode || '', ...(p.skus || []), ...(p.barcodes || [])].filter(Boolean),
                     })),
                   ]}
                   placeholder="Select Product..."
-                  searchPlaceholder="Search product name or style..."
+                  searchPlaceholder="Search product name, SKU, or style..."
                   dark={dark}
                   className="h-8 text-xs rounded-lg w-full font-semibold"
                 />
@@ -3163,28 +3222,66 @@ export const ReportsPage: React.FC = () => {
               </>
             )}
 
-            {/* Production Stage / Section Filter Dropdown */}
+            {/* Production Stage / Section Filter Dropdown & Product Selector */}
             {activeModule === 'production' && (
-              <div className="w-full sm:w-48 lg:w-56 min-w-0 shrink-0">
-                <SearchableSelect
-                  value={productionStageFilter}
-                  onValueChange={handleProductionStageChange}
-                  options={[
-                    { value: 'ALL STAGES', label: 'All Stages' },
-                    { value: 'CUTTING', label: 'Cutting' },
-                    { value: 'SEWING LINE', label: 'Sewing Line (All)' },
-                    { value: 'SEWING_SEWN', label: 'Sewing Line — Sewn Output' },
-                    { value: 'SEWING_WASH_READY', label: 'Sewing Line — Ready for Wash' },
-                    { value: 'WASHING', label: 'Washing' },
-                    { value: 'FINISHING / PACKING', label: 'Finishing / Packing' },
-                    { value: 'IN STOCK / COMPLETED', label: 'In Stock / Completed' },
-                  ]}
-                  placeholder="All Stages"
-                  searchPlaceholder="Filter section / stage..."
-                  dark={dark}
-                  className="h-8 text-xs rounded-lg w-full font-semibold"
-                />
-              </div>
+              <>
+                <div className="w-full sm:w-48 lg:w-56 min-w-0 shrink-0">
+                  <SearchableSelect
+                    value={productionStageFilter}
+                    onValueChange={handleProductionStageChange}
+                    options={[
+                      { value: 'ALL STAGES', label: 'All Stages' },
+                      { value: 'CUTTING', label: 'Cutting' },
+                      { value: 'SEWING LINE', label: 'Sewing Line (All)' },
+                      { value: 'SEWING_SEWN', label: 'Sewing Line — Sewn Output' },
+                      { value: 'SEWING_WASH_READY', label: 'Sewing Line — Ready for Wash' },
+                      { value: 'WASHING', label: 'Washing' },
+                      { value: 'FINISHING / PACKING', label: 'Finishing / Packing' },
+                      { value: 'IN STOCK / COMPLETED', label: 'In Stock / Completed' },
+                    ]}
+                    placeholder="All Stages"
+                    searchPlaceholder="Filter section / stage..."
+                    dark={dark}
+                    className="h-8 text-xs rounded-lg w-full font-semibold"
+                  />
+                </div>
+
+                <div className="w-full sm:w-56 lg:w-64 min-w-0 shrink-0">
+                  <SearchableSelect
+                    value={productionProductId}
+                    onValueChange={(val) => {
+                      setProductionProductId(val || 'ALL');
+                      setCurrentPage(1);
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'All Products' },
+                      ...((reportData?.productsList || []) as Array<{
+                        id: number;
+                        name: string;
+                        styleCode?: string;
+                        skus?: string[];
+                        barcodes?: string[];
+                        skuText?: string;
+                        batchCount?: number;
+                        totalPieces?: number;
+                      }>).map((p) => ({
+                        value: String(p.id),
+                        label: `${p.name} — ${p.batchCount || 0}b / ${p.totalPieces || 0} pcs`,
+                        subLabel: p.skuText
+                          ? `SKU: ${p.skuText}`
+                          : p.styleCode
+                          ? `Style: ${p.styleCode}`
+                          : undefined,
+                        keywords: [p.name, p.styleCode || '', ...(p.skus || []), ...(p.barcodes || [])].filter(Boolean),
+                      })),
+                    ]}
+                    placeholder="All Products"
+                    searchPlaceholder="Search product, SKU, or barcode..."
+                    dark={dark}
+                    className="h-8 text-xs rounded-lg w-full font-semibold"
+                  />
+                </div>
+              </>
             )}
 
             {/* Inline Garment / Style Filter when Sewing Line — Sewn Output is selected */}
@@ -3926,6 +4023,124 @@ export const ReportsPage: React.FC = () => {
             })()}
           </div>
 
+          {/* Creative 5-Stage Visual Pipeline Tracker (Product Stage-by-Stage Flow) */}
+          {activeModule === 'production' && !isSewnStage && Array.isArray(reportData?.stageJourney) && reportData.stageJourney.length > 0 && (
+            <div className={`p-3.5 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Factory className="size-4 text-indigo-500 shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-bold tracking-tight truncate">
+                    Stage-Wise Production Journey —{' '}
+                    <span className="text-indigo-600 dark:text-indigo-400">
+                      {reportData?.selectedProductName || 'All Products'}
+                    </span>
+                    <span className="ml-1.5 font-normal text-slate-400 text-xs">
+                      ({formattedSelectedBadge})
+                    </span>
+                  </h3>
+                </div>
+                {productionProductId !== 'ALL' && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setProductionProductId('ALL');
+                      setCurrentPage(1);
+                    }}
+                    className="h-7 px-2 text-[11px] text-slate-500 hover:text-rose-600 self-start sm:self-auto"
+                  >
+                    Clear Product Filter
+                  </Button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {reportData.stageJourney.map((st: any, idx: number) => {
+                  const stageTargetMap: Record<string, string> = {
+                    CUTTING: 'CUTTING',
+                    SEWING: 'SEWING LINE',
+                    WASH: 'WASHING',
+                    IRONING: 'FINISHING / PACKING',
+                    PACKING: 'IN STOCK / COMPLETED',
+                  };
+                  const targetStageFilter = stageTargetMap[st.stageKey] || 'ALL STAGES';
+                  const isSelectedStage =
+                    String(productionStageFilter || '').toUpperCase() === targetStageFilter.toUpperCase();
+                  const pct = Math.min(100, Math.max(0, Number(st.completionPercent || 0)));
+
+                  const stageIcon =
+                    st.stageKey === 'CUTTING' ? (
+                      <Scissors className="size-3.5 text-amber-500" />
+                    ) : st.stageKey === 'SEWING' ? (
+                      <Clock className="size-3.5 text-indigo-500" />
+                    ) : st.stageKey === 'WASH' ? (
+                      <Droplets className="size-3.5 text-cyan-500" />
+                    ) : st.stageKey === 'IRONING' ? (
+                      <PackageCheck className="size-3.5 text-blue-500" />
+                    ) : (
+                      <Package className="size-3.5 text-emerald-500" />
+                    );
+
+                  return (
+                    <button
+                      key={st.stageKey}
+                      type="button"
+                      onClick={() =>
+                        handleProductionStageChange(isSelectedStage ? 'ALL STAGES' : targetStageFilter)
+                      }
+                      className={`relative text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                        isSelectedStage
+                          ? 'border-indigo-500 ring-1 ring-indigo-500/40 bg-indigo-50/60 dark:bg-indigo-950/30'
+                          : dark
+                          ? 'border-zinc-800 bg-zinc-950/50 hover:border-zinc-700'
+                          : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200">
+                          {stageIcon}
+                          <span>{idx + 1}. {st.label}</span>
+                        </span>
+                        {idx < 4 && (
+                          <ArrowRight className="size-3 text-slate-300 dark:text-zinc-600 hidden lg:block shrink-0" />
+                        )}
+                      </div>
+
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-bold font-mono text-slate-900 dark:text-zinc-100">
+                          {st.unit === 'Yards' ? formatQty(st.outputQty || 0) : Number(st.outputQty || 0).toLocaleString('en-LK')}{' '}
+                          <span className="text-[10px] font-medium text-slate-400">{st.unit}</span>
+                        </span>
+                        <span className="text-[10px] font-mono font-semibold text-slate-500 dark:text-zinc-400">
+                          {pct.toFixed(0)}%
+                        </span>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden my-2">
+                        <div
+                          className="h-full rounded-full bg-indigo-600 dark:bg-indigo-500 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-zinc-400">
+                        <span>{st.batchCount || 0} Batches</span>
+                        {Number(st.wipQty || 0) > 0 ? (
+                          <span className="px-1.5 py-0 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-mono font-semibold border border-amber-200/70 dark:border-amber-900/50">
+                            WIP: {Number(st.wipQty).toLocaleString('en-LK')}
+                          </span>
+                        ) : (
+                          <span className="font-mono truncate max-w-[110px]">{st.dateRangeText}</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Analytical Charts Block */}
           {showCharts && chartData.length > 0 && (
             <div className={`p-3 sm:p-5 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
@@ -4258,13 +4473,13 @@ export const ReportsPage: React.FC = () => {
                                     }`}>
                                       <th className="py-2 px-3 font-semibold text-center w-10">#</th>
                                       <th className="py-2 px-3 font-semibold min-w-[180px]">Shop / Customer</th>
+                                      <th className="py-2 px-3 font-semibold w-28 whitespace-nowrap">Date</th>
                                       <th className="py-2 px-3 font-semibold min-w-[130px]">Invoices</th>
                                       <th className="py-2 px-3 font-semibold min-w-[140px]">Size Breakdown</th>
                                       <th className="py-2 px-3 font-semibold text-center w-20">Sold</th>
                                       <th className="py-2 px-3 font-semibold text-center w-16">Ret</th>
                                       <th className="py-2 px-3 font-semibold text-center w-36">Net Qty &amp; Share</th>
                                       <th className="py-2 px-3 font-semibold text-right w-28">Net Value (Rs.)</th>
-                                      <th className="py-2 px-3 font-semibold text-center w-24">Last Date</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
@@ -4296,6 +4511,33 @@ export const ReportsPage: React.FC = () => {
                                                 <span className="font-mono">{s.phone}</span>
                                               )}
                                             </div>
+                                          </td>
+                                          <td className="py-2.5 px-3 align-top">
+                                            {(() => {
+                                              const dates: string[] =
+                                                Array.isArray(s.saleDates) && s.saleDates.length > 0
+                                                  ? s.saleDates
+                                                  : s.lastPurchaseDate
+                                                  ? [s.lastPurchaseDate]
+                                                  : [];
+                                              if (dates.length === 0) {
+                                                return <span className="text-slate-400">-</span>;
+                                              }
+                                              if (dates.length === 1) {
+                                                return (
+                                                  <span className="whitespace-nowrap font-mono text-xs text-slate-600 dark:text-zinc-300">
+                                                    {dates[0]}
+                                                  </span>
+                                                );
+                                              }
+                                              return (
+                                                <div className="flex flex-col gap-0.5 whitespace-nowrap font-mono text-xs text-slate-600 dark:text-zinc-300">
+                                                  {dates.map((d) => (
+                                                    <span key={d}>{d}</span>
+                                                  ))}
+                                                </div>
+                                              );
+                                            })()}
                                           </td>
                                           <td className="py-2.5 px-3">
                                             <div className="flex flex-wrap gap-1">
@@ -4366,9 +4608,6 @@ export const ReportsPage: React.FC = () => {
                                           <td className="py-2.5 px-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                                             {formatRs(s.netValue || 0)}
                                           </td>
-                                          <td className="py-2.5 px-3 text-center font-mono text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                                            {s.lastPurchaseDate || '-'}
-                                          </td>
                                         </tr>
                                       );
                                     })}
@@ -4377,7 +4616,7 @@ export const ReportsPage: React.FC = () => {
                                     <tr className={`border-t font-bold text-[11px] ${
                                       dark ? 'border-zinc-800 bg-zinc-950/50 text-zinc-200' : 'border-slate-200 bg-slate-50/70 text-slate-800'
                                     }`}>
-                                      <td className="py-2 px-3 text-right uppercase tracking-wider" colSpan={4}>
+                                      <td className="py-2 px-3 text-right uppercase tracking-wider" colSpan={5}>
                                         Product Subtotal ({group.totalShops} {group.totalShops === 1 ? 'Shop' : 'Shops'})
                                       </td>
                                       <td className="py-2 px-3 text-center font-mono">
@@ -4392,7 +4631,6 @@ export const ReportsPage: React.FC = () => {
                                       <td className="py-2 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                                         {formatRs(group.totalNetValue || 0)}
                                       </td>
-                                      <td />
                                     </tr>
                                   </tfoot>
                                 </table>
@@ -4413,6 +4651,14 @@ export const ReportsPage: React.FC = () => {
                                             {sIdx + 1}. {s.shopName}
                                           </span>
                                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-zinc-400">
+                                            {((Array.isArray(s.saleDates) && s.saleDates.length > 0) || s.lastPurchaseDate) && (
+                                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-mono font-medium text-slate-700 dark:text-zinc-300">
+                                                <Calendar className="size-2.5 shrink-0" />
+                                                {Array.isArray(s.saleDates) && s.saleDates.length > 0
+                                                  ? s.saleDates.join(', ')
+                                                  : s.lastPurchaseDate}
+                                              </span>
+                                            )}
                                             {s.town && s.town !== '-' && (
                                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-medium">
                                                 <MapPin className="size-2.5 shrink-0" />

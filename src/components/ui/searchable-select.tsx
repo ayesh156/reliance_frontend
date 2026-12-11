@@ -41,6 +41,7 @@ export interface SearchableSelectOption {
   count?: number;
   disabled?: boolean;
   subLabel?: string;
+  keywords?: string | string[]; // Additional searchable metadata (e.g. SKUs, style codes, barcodes)
   imageUrl?: string;
   isAction?: boolean; // Pinned static action option (e.g. ➕ Add New Material / Product)
 }
@@ -189,16 +190,26 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     const matched = standardOptions.filter((opt) => {
       const labelLower = opt.label.toLowerCase();
       const subLabelLower = opt.subLabel?.toLowerCase() || "";
-      // 1. Multi-word matching: every search term must be found in label or subLabel
+      const keywordsStr = Array.isArray(opt.keywords)
+        ? opt.keywords.filter(Boolean).join(" ")
+        : opt.keywords || "";
+      const keywordsLower = keywordsStr.toLowerCase();
+      const valueLower = String(opt.value).toLowerCase();
+
+      // 1. Multi-word matching: every search term must be found in label, subLabel, keywords, or value
       const wordsMatch = terms.every(
-        (term) => labelLower.includes(term) || subLabelLower.includes(term)
+        (term) =>
+          labelLower.includes(term) ||
+          subLabelLower.includes(term) ||
+          keywordsLower.includes(term) ||
+          valueLower.includes(term)
       );
       if (wordsMatch) return true;
 
-      // 2. Phone number / code digit matching
+      // 2. Phone number / SKU / barcode digit matching
       if (queryDigits.length >= 3) {
-        const labelDigits = opt.label.replace(/\D/g, "");
-        if (labelDigits.includes(queryDigits)) return true;
+        const combinedDigits = `${opt.label} ${opt.subLabel || ""} ${keywordsStr} ${opt.value}`.replace(/\D/g, "");
+        if (combinedDigits.includes(queryDigits)) return true;
       }
 
       return false;

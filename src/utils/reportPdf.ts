@@ -560,6 +560,7 @@ export interface GarmentProductionPdfOptions {
   filename?: string;
   stageFilter?: string;
   viewMode?: 'active' | 'all';
+  productName?: string;
 }
 
 export interface ProductionStageColumnDef {
@@ -1394,6 +1395,17 @@ export async function generateGarmentProductionPdf(
     summary?: any;
     tableItems?: any[];
     finishingItems?: any[];
+    stageJourney?: Array<{
+      stageKey: string;
+      label: string;
+      batchCount: number;
+      inputQty: number;
+      outputQty: number;
+      wipQty: number;
+      unit: string;
+      completionPercent: number;
+    }>;
+    selectedProductName?: string;
     finishingSummary?: {
       totalIronedQty?: number;
       totalPackedQty?: number;
@@ -1465,6 +1477,7 @@ export async function generateGarmentProductionPdf(
   const dateLabel = options.dateRangeLabel || reportData.dateFilter?.presetLabel || 'Current Period';
   const generatedTimestamp = formatReportTimestamp();
   const generatedBy = options.generatedBy || 'System Administrator';
+  const selectedProductLabel = options.productName || reportData.selectedProductName || 'All Products';
 
   const drawMasterHeader = (headerTop = 32): number => {
     return drawStandardReportHeader(doc, {
@@ -1476,6 +1489,13 @@ export async function generateGarmentProductionPdf(
       headerTop,
       startX,
       rightMargin,
+      metaRows: [
+        { label: 'PERIOD', value: dateLabel, isBold: true },
+        { label: 'PRODUCT', value: selectedProductLabel, isBold: true },
+        { label: 'STAGE', value: stageConfig.stageLabel },
+        { label: 'GENERATED', value: generatedTimestamp },
+        { label: 'PRINTED BY', value: generatedBy },
+      ],
     });
   };
 
@@ -1743,6 +1763,61 @@ export async function generateGarmentProductionPdf(
   }
 
   curY += 8;
+
+  // Stage-Wise Pipeline Summary Table (rendered whenever stageJourney is available)
+  if (Array.isArray(reportData.stageJourney) && reportData.stageJourney.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`STAGE-WISE PRODUCTION PIPELINE SUMMARY (${selectedProductLabel.toUpperCase()})`, startX, curY);
+    curY += 6;
+
+    const journeyRows = reportData.stageJourney.map((st, idx) => [
+      `${idx + 1}. ${st.label}`,
+      String(st.batchCount || 0),
+      `${st.unit === 'Yards' ? formatAmountNum(st.inputQty || 0) : formatIntCount(st.inputQty || 0)} ${st.unit}`,
+      `${st.unit === 'Yards' ? formatAmountNum(st.outputQty || 0) : formatIntCount(st.outputQty || 0)} ${st.unit}`,
+      `${formatIntCount(st.wipQty || 0)} Pcs`,
+      `${Number(st.completionPercent || 0).toFixed(1)}%`,
+    ]);
+
+    autoTable(doc, {
+      startY: curY,
+      margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
+      theme: 'plain',
+      head: [['STAGE', 'BATCHES', 'INPUT', 'OUTPUT', 'WIP', 'COMPLETION %']],
+      body: journeyRows,
+      headStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [0, 0, 0],
+        fontSize: 6.4,
+        fontStyle: 'bold',
+        lineColor: [0, 0, 0],
+        lineWidth: { top: 0.6, bottom: 0.6, left: 0, right: 0 },
+        cellPadding: { top: 3.5, bottom: 3.5, left: 3, right: 3 },
+      },
+      bodyStyles: {
+        fillColor: [255, 255, 255],
+        textColor: [0, 0, 0],
+        fontSize: 6.8,
+        lineColor: [226, 232, 240],
+        lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
+        cellPadding: { top: 3, bottom: 3, left: 3, right: 3 },
+      },
+      columnStyles: {
+        0: { cellWidth: 130, halign: 'left', fontStyle: 'bold' },
+        1: { cellWidth: 60, halign: 'center' },
+        2: { cellWidth: 80, halign: 'right' },
+        3: { cellWidth: 80, halign: 'right', fontStyle: 'bold' },
+        4: { cellWidth: 75, halign: 'right' },
+        5: { cellWidth: 85.28, halign: 'right', fontStyle: 'bold' },
+      },
+      rowPageBreak: 'avoid',
+      pageBreak: 'auto',
+    });
+
+    curY = ((doc as any).lastAutoTable?.finalY || curY + 70) + 10;
+  }
 
   // Resolve dynamic stage-wise columns for the selected stage
   const stageCols = stageConfig.columns;
@@ -4003,6 +4078,8 @@ export interface ProductShopGroupShopRow {
   netQty: number;
   sharePercent?: number;
   netValue: number;
+  saleDates?: string[];
+  saleDateText?: string;
   lastPurchaseDate?: string;
 }
 
@@ -4157,10 +4234,15 @@ export async function generateProductShopDistributionPdf(
           : invList.join(', ') || `${s.invoiceCount || 0} Inv`;
       const sizeText = s.sizeBreakdownText && s.sizeBreakdownText.trim() ? s.sizeBreakdownText : '-';
       const shareStr = `${Number(s.sharePercent || 0).toFixed(1)}%`;
+      const dateCell =
+        Array.isArray(s.saleDates) && s.saleDates.length > 0
+          ? s.saleDates.join('\n')
+          : s.lastPurchaseDate || '-';
 
       return [
         String(sIdx + 1),
         s.shopName || 'Walk-in Customer',
+        dateCell,
         s.town || '-',
         invDisplay,
         sizeText,
@@ -4176,13 +4258,13 @@ export async function generateProductShopDistributionPdf(
       startY: curY,
       margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
       theme: 'plain',
-      head: [['#', 'SHOP / CUSTOMER', 'TOWN', 'INVOICES', 'SIZE BREAKDOWN', 'SOLD', 'RET', 'NET QTY', 'SHARE', 'NET VALUE (RS.)']],
+      head: [['#', 'SHOP / CUSTOMER', 'DATE', 'TOWN', 'INVOICES', 'SIZE BREAKDOWN', 'SOLD', 'RET', 'NET QTY', 'SHARE', 'NET VALUE (RS.)']],
       body: shopRows,
       foot: [
         [
           {
             content: `Product Subtotal (${group.totalShops} ${group.totalShops === 1 ? 'Shop' : 'Shops'})`,
-            colSpan: 5,
+            colSpan: 6,
             styles: { halign: 'right', fontStyle: 'bold' },
           },
           { content: String(group.totalSoldQty), styles: { halign: 'center', fontStyle: 'bold' } },
@@ -4204,32 +4286,33 @@ export async function generateProductShopDistributionPdf(
       bodyStyles: {
         fillColor: [255, 255, 255],
         textColor: [0, 0, 0],
-        fontSize: 6.6,
+        fontSize: 7,
         lineColor: [226, 232, 240],
         lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
-        cellPadding: { top: 3.2, bottom: 3.2, left: 2.5, right: 2.5 },
+        cellPadding: { top: 3.5, bottom: 3.5, left: 2.5, right: 2.5 },
         overflow: 'linebreak',
       },
       footStyles: {
         fillColor: [248, 250, 252],
         textColor: [0, 0, 0],
-        fontSize: 6.6,
+        fontSize: 6.8,
         fontStyle: 'bold',
         lineColor: [0, 0, 0],
         lineWidth: { top: 0.6, bottom: 0.8, left: 0, right: 0 },
         cellPadding: { top: 4, bottom: 4, left: 2.5, right: 2.5 },
       },
       columnStyles: {
-        0: { cellWidth: 20, halign: 'center' },
-        1: { cellWidth: 104, halign: 'left', fontStyle: 'bold' },
-        2: { cellWidth: 48, halign: 'left' },
-        3: { cellWidth: 66, halign: 'left' },
-        4: { cellWidth: 82.28, halign: 'left' },
-        5: { cellWidth: 30, halign: 'center' },
-        6: { cellWidth: 26, halign: 'center' },
-        7: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
-        8: { cellWidth: 34, halign: 'center' },
-        9: { cellWidth: 62, halign: 'right', fontStyle: 'bold' },
+        0: { cellWidth: 18, halign: 'center' },
+        1: { cellWidth: 80, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 50, halign: 'left' },
+        3: { cellWidth: 44, halign: 'left' },
+        4: { cellWidth: 56, halign: 'left' },
+        5: { cellWidth: 60.28, halign: 'left' },
+        6: { cellWidth: 28, halign: 'center' },
+        7: { cellWidth: 24, halign: 'center' },
+        8: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
+        9: { cellWidth: 34, halign: 'center' },
+        10: { cellWidth: 78, halign: 'right', fontStyle: 'bold' },
       },
       rowPageBreak: 'avoid',
       pageBreak: 'auto',

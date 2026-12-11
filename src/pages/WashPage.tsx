@@ -336,13 +336,19 @@ export const WashPage: React.FC = () => {
     sort: sortBy !== 'newest' ? sortBy : undefined,
   });
 
-  // Product Options
+  // Product Options (indexed by Name, Style/SearchKey, Variant SKUs & Barcodes)
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => [
     { value: 'all', label: 'All Garments / Styles' },
-    ...productsList.map((p) => ({
-      value: String(p.id),
-      label: p.name,
-    })),
+    ...productsList.map((p: any) => {
+      const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+      const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
+      return {
+        value: String(p.id),
+        label: p.name,
+        subLabel: skus.length > 0 ? `SKU: ${skus.join(', ')}` : undefined,
+        keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
+      };
+    }),
   ], [productsList]);
 
   const sortOptions: SearchableSelectOption[] = useMemo(() => [

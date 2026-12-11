@@ -5,11 +5,13 @@ export interface ProductComboboxOption {
   id: number;
   name: string;
   slug?: string | null;
+  searchKey?: string | null;
   variants?: Array<{
     id: number;
     size?: string | null;
     color?: string | null;
     sku: string;
+    barcode?: string | null;
     stock: number;
   }>;
 }
@@ -48,11 +50,20 @@ export const ProductCombobox: React.FC<ProductComboboxProps> = ({
   const listContainerRef = useRef<HTMLDivElement>(null);
 
   const selectedProduct = options.find((opt) => opt.id === Number(value));
-  const filtered = options.filter(
-    (opt) =>
-      opt.name.toLowerCase().includes(query.toLowerCase()) ||
-      (opt.slug && opt.slug.toLowerCase().includes(query.toLowerCase()))
-  );
+  const qLower = query.trim().toLowerCase();
+  const filtered = qLower
+    ? options.filter(
+        (opt) =>
+          opt.name.toLowerCase().includes(qLower) ||
+          (opt.slug && opt.slug.toLowerCase().includes(qLower)) ||
+          (opt.searchKey && opt.searchKey.toLowerCase().includes(qLower)) ||
+          (opt.variants || []).some(
+            (v) =>
+              (v.sku && v.sku.toLowerCase().includes(qLower)) ||
+              (v.barcode && v.barcode.toLowerCase().includes(qLower))
+          )
+      )
+    : options;
 
   // Position detection: Flip upwards if restricted space below and ample clearance above
   useLayoutEffect(() => {

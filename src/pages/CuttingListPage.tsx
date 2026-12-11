@@ -1065,23 +1065,33 @@ export const CuttingListPage: React.FC = () => {
     sortBy !== 'newest'
   );
 
-  // Product Combobox Options
+  // Product Combobox Options (indexed by Name, Style/SearchKey, Variant SKUs & Barcodes)
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => [
     { value: 'all', label: 'All Products' },
-    ...productsList.map((p) => ({
-      value: String(p.id),
-      label: p.name,
-    })),
-  ], [productsList]);
-
-  // Target Product Combobox Options for Cut Batch Modal with thumbnail images
-  const productSelectOptions: SearchableSelectOption[] = useMemo(() => {
-    return productsList.map((p) => {
-      const rawImage = p.images?.[0]?.imageUrl;
-      const resolvedUrl = rawImage ? getProductImageUrl(rawImage) : null;
+    ...productsList.map((p: any) => {
+      const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+      const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
       return {
         value: String(p.id),
         label: p.name,
+        subLabel: skus.length > 0 ? `SKU: ${skus.join(', ')}` : undefined,
+        keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
+      };
+    }),
+  ], [productsList]);
+
+  // Target Product Combobox Options for Cut Batch Modal with thumbnail images & SKU keywords
+  const productSelectOptions: SearchableSelectOption[] = useMemo(() => {
+    return productsList.map((p: any) => {
+      const rawImage = p.images?.[0]?.imageUrl;
+      const resolvedUrl = rawImage ? getProductImageUrl(rawImage) : null;
+      const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+      const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
+      return {
+        value: String(p.id),
+        label: p.name,
+        subLabel: skus.length > 0 ? `SKU: ${skus.join(', ')}` : undefined,
+        keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
         icon: resolvedUrl ? (
           <img
             src={resolvedUrl}
