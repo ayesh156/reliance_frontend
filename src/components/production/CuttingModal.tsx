@@ -361,12 +361,14 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
     });
   }, [localMaterialsList]);
 
-  // Options for Target Garment Products select
+  // Options for Target Garment Products select (indexed by all variant SKUs & barcodes)
   const productOptions: SearchableSelectOption[] = useMemo(() => {
-    return localProductsList.map((p) => {
+    return localProductsList.map((p: any) => {
       const firstVariant = p.variants?.[0];
       const sku = firstVariant?.sku || '';
       const barcode = firstVariant?.barcode || '';
+      const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+      const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
       const rawImg = p.images?.[0]?.imageUrl || p.image;
       const resolvedImg = rawImg ? getProductImageUrl(rawImg) : undefined;
 
@@ -378,6 +380,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
         value: String(p.id),
         label: p.name,
         subLabel: subParts.length > 0 ? subParts.join(' • ') : undefined,
+        keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
         imageUrl: resolvedImg,
       };
     });

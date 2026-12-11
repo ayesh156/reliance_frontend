@@ -76,13 +76,17 @@ export const FinishingModal: React.FC<FinishingModalProps> = ({
   const isEdit = Boolean(editData);
   const isIron = currentActionType === 'IRON';
 
-  // Product dropdown options with thumbnail image and name
+  // Product dropdown options with thumbnail image, name, and SKU/barcode keywords
   const productOptions: SearchableSelectOption[] = useMemo(() => {
     return products
       .filter((p) => p.isActive !== false)
-      .map((p) => {
+      .map((p: any) => {
         const rawImg = p.images?.[0]?.imageUrl;
         const resolvedUrl = rawImg ? getProductImageUrl(rawImg) : undefined;
+        const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+        const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
+        const variantCountLabel = p.variants && p.variants.length > 0 ? `${p.variants.length} variant${p.variants.length > 1 ? 's' : ''}` : '';
+        const subParts = [skus.length > 0 ? `SKU: ${skus.join(', ')}` : '', variantCountLabel].filter(Boolean);
         return {
           value: String(p.id),
           label: p.name,
@@ -92,7 +96,8 @@ export const FinishingModal: React.FC<FinishingModalProps> = ({
           ) : (
             <Package className="size-4 text-emerald-500 shrink-0" />
           ),
-          subLabel: p.variants && p.variants.length > 0 ? `${p.variants.length} variant${p.variants.length > 1 ? 's' : ''}` : undefined,
+          subLabel: subParts.length > 0 ? subParts.join(' • ') : undefined,
+          keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
         };
       });
   }, [products, isIron]);

@@ -111,8 +111,15 @@ export const DailySewnReportModal: React.FC<DailySewnReportModalProps> = ({
 
   const styleOptions: SearchableSelectOption[] = useMemo(() => {
     const opts: SearchableSelectOption[] = [{ value: 'ALL', label: 'All Styles / Garments' }];
-    for (const p of productsList || []) {
-      opts.push({ value: String(p.id), label: p.name });
+    for (const p of (productsList || []) as any[]) {
+      const skus = Array.from(new Set((p.variants || []).map((v: any) => String(v.sku || '').trim()).filter(Boolean))) as string[];
+      const barcodes = Array.from(new Set((p.variants || []).map((v: any) => String(v.barcode || '').trim()).filter(Boolean))) as string[];
+      opts.push({
+        value: String(p.id),
+        label: p.name,
+        subLabel: skus.length > 0 ? `SKU: ${skus.join(', ')}` : undefined,
+        keywords: [p.name, p.searchKey || '', p.slug || '', ...skus, ...barcodes].filter(Boolean),
+      });
     }
     return opts;
   }, [productsList]);
