@@ -1110,7 +1110,7 @@ export const ReportsPage: React.FC = () => {
         return [
           String(inv.invoiceNumber || ''),
           String(inv.dateYmd || formatLocalYMD(inv.createdAt)),
-          String(inv.town || 'Unassigned'),
+          String(inv.town || inv.customer?.city || inv.customer?.address || 'Unassigned'),
           String(inv.customerName || 'Walk-in Customer'),
           String(inv.repRoleLabel || `${inv.salesRep || '-'} (${inv.userRole || 'SYSTEM'})`),
           sub,
@@ -2604,31 +2604,6 @@ export const ReportsPage: React.FC = () => {
             )}
 
             {/* Expenses: Export Expenses Excel */}
-            {activeModule === 'monthly_invoices' && (
-              <>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
-                </div>
-              </>
-            )}
-
             {activeModule === 'expenses' && (
               <TooltipSimple content="Export Expenses Ledger to Excel" side="top">
                 <Button
@@ -3530,31 +3505,6 @@ export const ReportsPage: React.FC = () => {
                 </>
               );
             })()}
-
-            {activeModule === 'monthly_invoices' && (
-              <>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
-                </div>
-              </>
-            )}
 
             {activeModule === 'monthly_invoices' && (
               <>
@@ -5197,31 +5147,6 @@ export const ReportsPage: React.FC = () => {
                       </>
                     )}
 
-                    {activeModule === 'monthly_invoices' && (
-              <>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
-                </div>
-              </>
-            )}
-
             {activeModule === 'expenses' && (
                       <>
                         <th className="py-2.5 px-3 font-semibold w-24 min-w-[90px]">Expense Code</th>
@@ -5410,7 +5335,7 @@ export const ReportsPage: React.FC = () => {
                                 {row.dateYmd || formatLocalYMD(row.createdAt)}
                               </td>
                               <td className="py-2.5 px-3 text-slate-700 dark:text-zinc-300 whitespace-nowrap">
-                                {row.town || 'Unassigned'}
+                                {row.town || row.customer?.city || row.customer?.address || 'Unassigned'}
                               </td>
                               <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-zinc-100">
                                 {row.customerName}
@@ -5489,31 +5414,6 @@ export const ReportsPage: React.FC = () => {
                               </td>
                             </>
                           )}
-
-                          {activeModule === 'monthly_invoices' && (
-              <>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Net Sales</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">{formatRs(summary.netSales || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.orderCount || 0} Invoices • Disc: {formatRs(summary.totalDiscount || 0)}</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returns</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">{formatRs(summary.totalReturns || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Return Bills & Deductions</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Total Paid</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatRs(summary.totalPaid || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Cash / Card / Cheque</p>
-                </div>
-                <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
-                  <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Outstanding Due</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400 font-mono tabular-nums">{formatRs(summary.totalDue || 0)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">Net Sales - Total Paid</p>
-                </div>
-              </>
-            )}
 
             {activeModule === 'expenses' && (
                             <>
