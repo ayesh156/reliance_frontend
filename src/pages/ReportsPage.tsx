@@ -671,9 +671,11 @@ export const ReportsPage: React.FC = () => {
         if (productionStageFilter && productionStageFilter !== 'ALL STAGES') {
           params.set('stage', productionStageFilter);
         }
-        if (productionViewMode === 'active') {
-          params.set('viewMode', 'active');
+        if (productionProductId && productionProductId !== 'ALL') {
+          params.set('productId', productionProductId);
         }
+        params.set('viewMode', productionViewMode);
+        params.set('mode', productionViewMode === 'active' ? 'current' : 'all');
       }
       if (isSizeFilterSupported && selectedSizeFilter !== 'ALL') {
         params.set('size', selectedSizeFilter);
@@ -2139,13 +2141,29 @@ export const ReportsPage: React.FC = () => {
       return sum + Number(row.washReadyQty ?? Math.max(0, sewn - sentWash));
     }, 0);
 
-    const inWashTotal = (!isSubsetFiltered && summary.inWashTotal !== undefined)
-      ? Number(summary.inWashTotal)
-      : batchRows.reduce((sum, row) => {
-          const sentWash = Number(row.sentToWashQty || 0);
-          const washed = Number(row.washedQty || 0);
-          return sum + Math.max(sentWash, washed);
-        }, 0);
+    const washedTotal = batchRows.reduce((sum, row) => sum + Number(row.washedQty || 0), 0);
+    const pendingAtWashTotal = batchRows.reduce((sum, row) => {
+      const sentWash = Number(row.sentToWashQty || 0);
+      const washed = Number(row.washedQty || 0);
+      return sum + Number(row.remainingAtWash ?? row.pendingAtWash ?? Math.max(0, sentWash - washed));
+    }, 0);
+    const washBatchCount = batchRows.filter(
+      (row) =>
+        Number(row.remainingAtWash ?? row.pendingAtWash ?? 0) > 0 ||
+        Number(row.sentToWashQty || 0) > 0 ||
+        Number(row.washedQty || 0) > 0
+    ).length;
+
+    const inWashTotal =
+      productionViewMode === 'active'
+        ? pendingAtWashTotal
+        : !isSubsetFiltered && summary.inWashTotal !== undefined
+        ? Number(summary.inWashTotal)
+        : batchRows.reduce((sum, row) => {
+            const sentWash = Number(row.sentToWashQty || 0);
+            const washed = Number(row.washedQty || 0);
+            return sum + Math.max(sentWash, washed);
+          }, 0);
 
     const allStagesIronedQty = isAllStages
       ? finishingRows.reduce((sum, r) => sum + Number(r.ironedQty || 0), 0)
@@ -2206,6 +2224,9 @@ export const ReportsPage: React.FC = () => {
       totalSewnOutput: Math.round(totalSewnOutput * 100) / 100,
       totalWashReady: Math.round(totalWashReady * 100) / 100,
       inWashTotal: Math.round(inWashTotal * 100) / 100,
+      pendingAtWashTotal: Math.round(pendingAtWashTotal * 100) / 100,
+      washedTotal: Math.round(washedTotal * 100) / 100,
+      washBatchCount,
       ironedAndPacked: Math.round(ironedAndPacked * 100) / 100,
       totalIronedQty: isAllStages
         ? (Array.isArray(reportData?.finishingItems) ? allStagesIronedQty : Number(summary.totalIronedQty || 0))
@@ -3812,16 +3833,22 @@ export const ReportsPage: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Stage 4: Washing - In Wash / Washed */}
+                {/* Stage 4: Washing - Current = Pending at Wash (WIP) | All = In Wash / Washed */}
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">In Wash / Washed</p>
+                    <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
+                      {productionViewMode === 'active' ? 'In Wash / Pending (WIP)' : 'In Wash / Washed'}
+                    </p>
                     <Droplets className="w-3.5 h-3.5 text-cyan-500" />
                   </div>
                   <p className="text-lg md:text-xl font-bold mt-1 text-cyan-600 dark:text-cyan-400 font-mono">
                     {formatQty(productionKPIs?.inWashTotal ?? summary.inWashTotal ?? 0)} <span className="text-xs font-medium text-slate-500">Pcs</span>
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">Wet Processing Pipeline</p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {productionViewMode === 'active'
+                      ? `${productionKPIs?.washBatchCount ?? summary.washBatchCount ?? 0} Batches • ${formatQty(productionKPIs?.washedTotal ?? summary.washedTotal ?? 0)} Washed/Synced • ${formatQty(productionKPIs?.pendingAtWashTotal ?? summary.pendingAtWashTotal ?? 0)} Pending`
+                      : 'Wet Processing Pipeline'}
+                  </p>
                 </div>
 
                 {/* Stage 5: Total Ironed */}
@@ -5004,13 +5031,23 @@ export const ReportsPage: React.FC = () => {
                         className="p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-xs space-y-2.5 text-xs select-none cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-600 hover:bg-slate-50/80 dark:hover:bg-zinc-800/80 hover:shadow-sm transition-all"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                             <span className="font-mono font-bold text-xs text-blue-600 dark:text-blue-400 truncate">
                               {row.cuttingNo || row.productionNo}
                             </span>
                             <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-semibold border-slate-300 dark:border-zinc-700">
                               {statusText}
                             </Badge>
+                            {row.isPartialWashSync && (
+                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-semibold bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                                Partial Sync
+                              </Badge>
+                            )}
+                            {!row.isPartialWashSync && productionViewMode === 'active' && (
+                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-semibold bg-cyan-50 text-cyan-700 border-cyan-300 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800">
+                                Live WIP
+                              </Badge>
+                            )}
                           </div>
                           <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono shrink-0">
                             <Calendar className="size-3" />
@@ -5672,6 +5709,30 @@ export const ReportsPage: React.FC = () => {
                                               SKU: {row.sku}
                                             </span>
                                           )}
+                                          {Array.isArray(row.targetProducts) && row.targetProducts.some((tp: any) => tp?.sizeBreakdown && Object.keys(tp.sizeBreakdown).length > 0) && (
+                                            <div className="flex flex-wrap gap-1 mt-1">
+                                              {Object.entries(
+                                                row.targetProducts.reduce((acc: Record<string, number>, tp: any) => {
+                                                  if (tp?.sizeBreakdown && typeof tp.sizeBreakdown === 'object') {
+                                                    for (const [sz, qty] of Object.entries(tp.sizeBreakdown)) {
+                                                      const n = Number(qty || 0);
+                                                      if (n > 0) acc[sz] = (acc[sz] || 0) + n;
+                                                    }
+                                                  }
+                                                  return acc;
+                                                }, {})
+                                              )
+                                                .slice(0, 6)
+                                                .map(([sz, qty]) => (
+                                                  <span
+                                                    key={sz}
+                                                    className="inline-flex items-center px-1.5 py-0 rounded text-[10px] font-mono bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700"
+                                                  >
+                                                    {sz}:{String(qty)}
+                                                  </span>
+                                                ))}
+                                            </div>
+                                          )}
                                         </div>
                                       </div>
                                     </td>
@@ -5716,20 +5777,32 @@ export const ReportsPage: React.FC = () => {
                                   }
                                   return (
                                     <td key={col.key} className="py-2.5 px-3 text-center whitespace-nowrap">
-                                      <Badge
-                                        variant="outline"
-                                        className={`text-[10px] font-semibold ${
-                                          row.status === 'COMPLETED' && row.isStockSynced
-                                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                                            : row.status === 'FINISHED_PENDING_STOCK' || (!row.isStockSynced && row.completedQty > 0)
-                                            ? 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border-purple-300 dark:border-purple-800'
-                                            : row.status === 'CUTTING'
-                                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-                                            : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800'
-                                        }`}
-                                      >
-                                        {val}
-                                      </Badge>
+                                      <div className="inline-flex flex-col items-center gap-1">
+                                        <Badge
+                                          variant="outline"
+                                          className={`text-[10px] font-semibold ${
+                                            row.status === 'COMPLETED' && row.isStockSynced
+                                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                                              : row.status === 'FINISHED_PENDING_STOCK' || (!row.isStockSynced && row.completedQty > 0 && !row.isPartialWashSync)
+                                              ? 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border-purple-300 dark:border-purple-800'
+                                              : row.status === 'CUTTING'
+                                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                                              : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800'
+                                          }`}
+                                        >
+                                          {val}
+                                        </Badge>
+                                        {row.isPartialWashSync && (
+                                          <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                                            Partial Sync
+                                          </span>
+                                        )}
+                                        {!row.isPartialWashSync && productionViewMode === 'active' && (
+                                          <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-semibold bg-cyan-50 text-cyan-700 border border-cyan-300 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800">
+                                            Live WIP
+                                          </span>
+                                        )}
+                                      </div>
                                     </td>
                                   );
                                 }
@@ -5748,10 +5821,20 @@ export const ReportsPage: React.FC = () => {
                                     className={`py-2.5 px-3 whitespace-nowrap ${
                                       col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : 'text-left'
                                     } ${col.isNumeric ? 'font-mono font-bold' : 'text-slate-600 dark:text-zinc-300'} ${
-                                      col.key === 'cutQtyYards' ? 'text-amber-600 dark:text-amber-400' : ''
+                                      col.key === 'cutQtyYards'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : col.key === 'pendingAtWash' && Number(col.getNumericValue?.(row) || 0) > 0
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : ''
                                     }`}
                                   >
-                                    <div>{val}</div>
+                                    {col.key === 'pendingAtWash' && Number(col.getNumericValue?.(row) || 0) > 0 ? (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                        {val}
+                                      </span>
+                                    ) : (
+                                      <div>{val}</div>
+                                    )}
                                     {showPriorCut && (
                                       <div className="text-[10px] font-normal text-slate-400 dark:text-zinc-500">
                                         Prior: {formatQty(Number(row.totalCutQtyYards))} Yd

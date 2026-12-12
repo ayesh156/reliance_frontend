@@ -1322,33 +1322,79 @@ export function matchProductionStage(row: any, stage?: string, viewMode: 'active
   const normStage = String(stage || 'ALL STAGES').toUpperCase();
 
   if (viewMode === 'active') {
+    const isClosed = isStockSynced || status === 'COMPLETED' || status === 'CANCELLED';
+    const remCutting =
+      row.remainingAtCutting !== undefined
+        ? Number(row.remainingAtCutting)
+        : isClosed
+        ? 0
+        : lineIntake > 0
+        ? Math.max(0, Number(row.cutQty || row.targetQuantity || 0) - lineIntake)
+        : status === 'CUTTING' || cutYards > 0
+        ? Math.max(1, Number(row.cutQty || row.targetQuantity || cutYards || 1))
+        : 0;
+    const remSewing =
+      row.remainingAtSewingLine !== undefined
+        ? Number(row.remainingAtSewingLine)
+        : !isClosed && (lineIntake > 0 || sewn > 0 || hasLineLog || status === 'SEWING' || status === 'LINE')
+        ? Math.max(0, Math.max(lineIntake, sewn) - sentWash)
+        : 0;
+    const remWash =
+      row.remainingAtWash !== undefined
+        ? Number(row.remainingAtWash)
+        : isClosed
+        ? 0
+        : sentWash > 0
+        ? Math.max(0, sentWash - washed)
+        : status === 'WASHING'
+        ? Math.max(0, Number(row.targetQuantity || sewn || 0) - washed)
+        : 0;
+    const remIroning =
+      row.remainingAtIroning !== undefined
+        ? Number(row.remainingAtIroning)
+        : isClosed
+        ? 0
+        : status === 'FINISHING' || finished > 0
+        ? Math.max(0, washed - finished)
+        : 0;
+    const remPacking =
+      row.remainingAtPacking !== undefined
+        ? Number(row.remainingAtPacking)
+        : isClosed
+        ? 0
+        : status === 'FINISHED_PENDING_STOCK' || (!isStockSynced && finished > 0)
+        ? Math.max(1, finished)
+        : 0;
+
     if (normStage === 'ALL' || normStage === 'ALL STAGES') {
-      return status !== 'COMPLETED' && !isStockSynced;
+      return remCutting >= 1 || remSewing >= 1 || remWash >= 1 || remIroning >= 1 || remPacking >= 1;
     }
     switch (normStage) {
       case 'CUTTING':
-        return (status === 'CUTTING' || (cutYards > 0 && lineIntake === 0 && sewn === 0)) && !isStockSynced && status !== 'COMPLETED';
+        return remCutting >= 1;
       case 'SEWING LINE':
       case 'SEWING':
       case 'LINE':
-        return (status === 'SEWING' || status === 'LINE' || (lineIntake > sentWash) || (lineIntake > sewn)) && !isStockSynced && status !== 'COMPLETED';
+        return remSewing >= 1;
       case 'SEWING_SEWN':
-        return sewn > 0 && !isStockSynced && status !== 'COMPLETED';
+        return sewn > 0 && !isClosed;
       case 'SEWING_WASH_READY':
-        return Math.max(0, sewn - sentWash) > 0 && !isStockSynced && status !== 'COMPLETED';
+        return Number(row.cumulativeWashReadyQty ?? Math.max(0, sewn - sentWash)) >= 1;
       case 'WASHING':
       case 'WASH':
-        return (status === 'WASHING' || sentWash > washed) && finished === 0 && !isStockSynced && status !== 'COMPLETED';
+        return remWash >= 1;
+      case 'IRONING':
+        return remIroning >= 1;
       case 'FINISHING / PACKING':
       case 'FINISHING':
       case 'PACKING':
-        return status === 'FINISHING' || status === 'FINISHED_PENDING_STOCK' || (finished > 0 && !isStockSynced && status !== 'COMPLETED');
+        return remIroning >= 1 || remPacking >= 1;
       case 'IN STOCK / COMPLETED':
       case 'COMPLETED':
       case 'IN STOCK':
         return isStockSynced || status === 'COMPLETED';
       default:
-        return status !== 'COMPLETED' && !isStockSynced;
+        return remCutting >= 1 || remSewing >= 1 || remWash >= 1 || remIroning >= 1 || remPacking >= 1;
     }
   }
 
@@ -1681,9 +1727,16 @@ export async function generateGarmentProductionPdf(
     : normStageUpper === 'SEWING_WASH_READY'
     ? totalWashReady
     : totalSewnOutput;
-  const inWashTotal = !isSubsetFiltered && summary.inWashTotal !== undefined
+  const inWashTotal = isActiveMode
+    ? rawRows.reduce((s, r) => {
+        const sentWash = Number(r.sentToWashQty || 0);
+        const washed = Number(r.washedQty || 0);
+        return s + Number(r.remainingAtWash ?? r.pendingAtWash ?? Math.max(0, sentWash - washed));
+      }, 0)
+    : !isSubsetFiltered && summary.inWashTotal !== undefined
     ? Number(summary.inWashTotal)
     : rawRows.reduce((s, r) => s + Math.max(Number(r.sentToWashQty || 0), Number(r.washedQty || 0)), 0);
+  const card4Label = isActiveMode ? '4. IN WASH / PENDING (WIP)' : '4. IN WASH / WASHED';
   const isAllStagesPdf = !normStageUpper || normStageUpper === 'ALL' || normStageUpper === 'ALL STAGES';
   const finSummary = reportData.finishingSummary || {};
   const finItems = Array.isArray(reportData.finishingItems) ? reportData.finishingItems : [];
@@ -1722,7 +1775,7 @@ export async function generateGarmentProductionPdf(
     { label: '1. TOTAL CUT QTY (YARD)', value: `${formatAmountNum(totalCutPieces)} Yards` },
     { label: card2Label, value: `${formatIntCount(card2Value)} Pcs` },
     { label: card3Label, value: `${formatIntCount(card3Value)} Pcs` },
-    { label: '4. IN WASH / WASHED', value: `${formatIntCount(inWashTotal)} Pcs` },
+    { label: card4Label, value: `${formatIntCount(inWashTotal)} Pcs` },
     { label: '5. TOTAL IRONED', value: `${formatIntCount(totalIronedForCard)} Pcs` },
     { label: '6. TOTAL PACKED', value: `${formatIntCount(totalPackedForCard)} Pcs` },
   ];
