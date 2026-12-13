@@ -259,7 +259,18 @@ export const ChequesPage: React.FC = () => {
         `/payments/cheques?${params.toString()}`
       );
       const rawCheques = Array.isArray(res?.cheques) ? res.cheques : [];
+      // Sort strictly by the active dateField:
+      // - 'createdAt' (Received Date): most recently received first (DESC)
+      // - 'chequeDate' (Maturity Date): soonest maturity first (ASC)
       const sortedCheques = [...rawCheques].sort((a: CustomerChequeItem, b: CustomerChequeItem) => {
+        if (dateField === 'createdAt') {
+          const rA = a.receivedDate ? new Date(a.receivedDate).getTime() : 0;
+          const rB = b.receivedDate ? new Date(b.receivedDate).getTime() : 0;
+          const safeRA = isNaN(rA) ? 0 : rA;
+          const safeRB = isNaN(rB) ? 0 : rB;
+          if (safeRA !== safeRB) return safeRB - safeRA;
+          return (Number(b.id) || 0) - (Number(a.id) || 0);
+        }
         const tA = a.maturityDate ? new Date(a.maturityDate).getTime() : Infinity;
         const tB = b.maturityDate ? new Date(b.maturityDate).getTime() : Infinity;
         const safeA = isNaN(tA) ? Infinity : tA;
@@ -959,6 +970,18 @@ export const ChequesPage: React.FC = () => {
             <p className="text-xs text-slate-400 dark:text-zinc-500">
               Try clearing your search query or switching the date period / status tab.
             </p>
+            {debouncedSearch && datePreset !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDatePreset('all');
+                  setCustomRange(undefined);
+                }}
+                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+              >
+                Searching within current date filter — click &apos;All&apos; to search all dates
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -1057,17 +1080,35 @@ export const ChequesPage: React.FC = () => {
 
                         {/* Dates & Timeline */}
                         <td className="py-3 px-3.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
-                              {formatLocalYMD(chq.maturityDate)}
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] border ${mBadge.cls}`}>
-                              {mBadge.label}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 font-mono">
-                            Rcvd: {formatLocalYMD(chq.receivedDate)}
-                          </div>
+                          {dateField === 'createdAt' ? (
+                            <>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                                  Rcvd: {formatLocalYMD(chq.receivedDate)}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] border ${mBadge.cls}`}>
+                                  {mBadge.label}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 font-mono">
+                                Mat: {formatLocalYMD(chq.maturityDate)}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-semibold text-slate-800 dark:text-zinc-200">
+                                  {formatLocalYMD(chq.maturityDate)}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] border ${mBadge.cls}`}>
+                                  {mBadge.label}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 font-mono">
+                                Rcvd: {formatLocalYMD(chq.receivedDate)}
+                              </div>
+                            </>
+                          )}
                         </td>
 
                         {/* Amount */}
@@ -1255,8 +1296,21 @@ export const ChequesPage: React.FC = () => {
                     )}
 
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-zinc-400">
-                      <span>Maturity: {formatLocalYMD(chq.maturityDate)}</span>
-                      <span>Rcvd: {formatLocalYMD(chq.receivedDate)}</span>
+                      {dateField === 'createdAt' ? (
+                        <>
+                          <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                            Rcvd: {formatLocalYMD(chq.receivedDate)}
+                          </span>
+                          <span>Mat: {formatLocalYMD(chq.maturityDate)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                            Maturity: {formatLocalYMD(chq.maturityDate)}
+                          </span>
+                          <span>Rcvd: {formatLocalYMD(chq.receivedDate)}</span>
+                        </>
+                      )}
                     </div>
 
                     {chq.chequeDescription && (

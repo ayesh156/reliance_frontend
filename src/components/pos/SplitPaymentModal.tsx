@@ -567,7 +567,7 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
                 />
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
-                    Maturity Date <span className="text-rose-500">*</span>
+                    Cheque Maturity Date (Due Date) <span className="text-rose-500">*</span>
                   </label>
                   <DatePicker
                     date={parseDateString(entryChequeDate)}
@@ -929,7 +929,7 @@ export const SplitPaymentModal: React.FC<SplitPaymentModalProps> = ({
                 />
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block">
-                    Maturity Date <span className="text-rose-500">*</span>
+                    Cheque Maturity Date (Due Date) <span className="text-rose-500">*</span>
                   </label>
                   <DatePicker
                     date={parseDateString(editChequeDate)}

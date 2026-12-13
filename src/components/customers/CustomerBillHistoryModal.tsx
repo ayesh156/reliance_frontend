@@ -131,12 +131,23 @@ export interface CustomerBillHistoryModalProps {
   onPaymentSuccess?: () => void;
 }
 
+interface CustomerChequeAllocation {
+  paymentId?: number;
+  orderId: number;
+  invoiceNumber: string;
+  amount: number;
+  chequeStatus: string;
+}
+
 interface CustomerChequeItem {
   id?: number;
   paymentId?: number;
+  paymentIds?: number[];
+  chequeGroupId?: string | null;
   invoiceId: number;
   invoiceNumber: string;
   invoiceNumbers?: string[];
+  allocations?: CustomerChequeAllocation[];
   amount: number;
   chequeNumber: string;
   bankName: string;
@@ -590,6 +601,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
 
   // Dedicated Collapsible Accordion State for Upcoming Cheques Footprint
   const [isChequesExpanded, setIsChequesExpanded] = useState<boolean>(false);
+  const [expandedChequeAllocations, setExpandedChequeAllocations] = useState<Record<string, boolean>>({});
 
   // Bounce & Replace Cheque Dialog State
   const [replaceTargetCheque, setReplaceTargetCheque] = useState<CustomerChequeItem | null>(null);
@@ -1104,7 +1116,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
     [invoices]
   );
 
-  // Extract all customer post-dated / pending cheques across all invoices
+  // Extract and consolidate all customer cheques across all invoices (1 physical cheque = 1 card)
   const customerCheques = useMemo<CustomerChequeItem[]>(() => {
     const list: CustomerChequeItem[] = [];
     const now = new Date();
@@ -1113,19 +1125,19 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
     invoices.forEach((inv) => {
       // 1. From relational payments array
       if (Array.isArray(inv.payments)) {
-        inv.payments.forEach((p) => {
+        inv.payments.forEach((p: any) => {
           if (String(p.method).toUpperCase() === 'CHEQUE') {
-            let chqNo = '-';
-            let bName = '-';
-            if (p.reference) {
-              const mNum = /Cheque\s*#?([^\s(]+)/i.exec(p.reference);
-              if (mNum) chqNo = mNum[1];
-              else chqNo = p.reference.replace(/\s*\[Edit:.*?\]$/, '').slice(0, 25);
-              const mBank = /\(([^)]+)\)/.exec(p.reference);
-              if (mBank) bName = mBank[1];
-            }
-            const cDateStr = p.chequeDate ? String(p.chequeDate).split('T')[0] : String(p.createdAt || inv.createdAt).split('T')[0];
-            const cDate = new Date(cDateStr);
+            const parsed = parseChequeMetadata(p);
+            const cleanChq = extractCleanChequeNumber(p.chequeNumber, parsed.chequeNumber, p.reference, p.notes);
+            const cleanBank = extractCleanBankName(p.bankName, parsed.bankAndTown, parsed.bankName, p.reference, p.notes);
+            const cleanMat = extractCleanMaturityDate(p.chequeDate, parsed.maturityDate, p.reference, p.notes);
+            const cDateStr =
+              cleanMat && cleanMat !== '-'
+                ? cleanMat
+                : (p.chequeDate
+                    ? formatDateToString(new Date(p.chequeDate))
+                    : formatDateToString(new Date(p.createdAt || inv.createdAt)));
+            const cDate = parseDateString(cDateStr) || new Date(cDateStr);
             const diffDays = Math.ceil((cDate.getTime() - today) / (1000 * 60 * 60 * 24));
             const status = p.chequeStatus || 'PENDING';
             const isRealized = status === 'CLEARED';
@@ -1137,11 +1149,13 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
 
             list.push({
               paymentId: p.id,
+              paymentIds: p.id ? [p.id] : [],
+              chequeGroupId: p.chequeGroupId || null,
               invoiceId: inv.id,
               invoiceNumber: inv.invoiceNumber || `INV${inv.id}`,
               amount: Number(p.amount) || 0,
-              chequeNumber: chqNo,
-              bankName: bName,
+              chequeNumber: cleanChq && cleanChq !== '-' ? cleanChq : '-',
+              bankName: cleanBank && cleanBank !== '-' ? cleanBank : '-',
               chequeDate: cDateStr,
               status,
               statusLabel: isRealized ? 'REALIZED' : isBounced ? 'RETURNED' : 'PENDING',
@@ -1157,11 +1171,21 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       // 2. From parsed cheques metadata in notes if present
       if (Array.isArray(inv.cheques)) {
         inv.cheques.forEach((c: any) => {
-          const cNo = c.chequeNumber || '-';
-          const alreadyExists = list.some((x) => x.invoiceId === inv.id && x.chequeNumber === cNo);
-          if (!alreadyExists && cNo !== '-') {
-            const cDateStr = c.chequeDate ? String(c.chequeDate).split('T')[0] : String(inv.createdAt).split('T')[0];
-            const cDate = new Date(cDateStr);
+          const parsed = parseChequeMetadata(c);
+          const cNo = extractCleanChequeNumber(c.chequeNumber, parsed.chequeNumber, c.reference);
+          const alreadyExists = list.some(
+            (x) =>
+              x.invoiceId === inv.id &&
+              (x.chequeNumber.toLowerCase() === cNo.toLowerCase() || Math.abs(x.amount - Number(c.amount || 0)) < 0.01)
+          );
+          if (!alreadyExists && cNo && cNo !== '-') {
+            const cleanBank = extractCleanBankName(c.bankName, parsed.bankAndTown, parsed.bankName, c.reference);
+            const cleanMat = extractCleanMaturityDate(c.chequeDate, parsed.maturityDate, c.reference);
+            const cDateStr =
+              cleanMat && cleanMat !== '-'
+                ? cleanMat
+                : (c.chequeDate ? formatDateToString(new Date(c.chequeDate)) : formatDateToString(new Date(inv.createdAt)));
+            const cDate = parseDateString(cDateStr) || new Date(cDateStr);
             const diffDays = Math.ceil((cDate.getTime() - today) / (1000 * 60 * 60 * 24));
             let alert: 'OVERDUE' | 'DUE_THIS_WEEK' | 'UPCOMING' = 'UPCOMING';
             if (diffDays < 0) alert = 'OVERDUE';
@@ -1172,7 +1196,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
               invoiceNumber: inv.invoiceNumber || `INV${inv.id}`,
               amount: Number(c.amount) || 0,
               chequeNumber: cNo,
-              bankName: c.bankName || '-',
+              bankName: cleanBank && cleanBank !== '-' ? cleanBank : '-',
               chequeDate: cDateStr,
               status: c.status || 'PENDING',
               statusLabel: (c.status === 'CLEARED' || c.status === 'REALIZED') ? 'REALIZED' : ((c.status === 'BOUNCED' || c.status === 'RETURNED') ? 'RETURNED' : 'PENDING'),
@@ -1185,23 +1209,45 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       }
     });
 
-    // Aggregate cheques sharing the same chequeNumber + bankName across multiple bills
-    const groupedMap = new Map<string, CustomerChequeItem & { invoiceNumbers: string[] }>();
+    // Consolidate by explicit chequeGroupId first, then normalized chequeNumber + maturityDate
+    const groupedMap = new Map<string, CustomerChequeItem>();
 
     list.forEach((chq) => {
-      const normChq = String(chq.chequeNumber || '-').replace(/^#/, '').trim();
-      const normBank = String(chq.bankName || '-').trim();
-      const key = (normChq && normChq !== '-')
-        ? `${normChq.toUpperCase()}_${normBank.toUpperCase()}`
-        : `RAW_${chq.paymentId || chq.invoiceId}_${Math.random()}`;
+      const normChq = String(chq.chequeNumber || '-').replace(/^#/, '').replace(/\s+/g, '').trim();
+      const numericChq = /^\d+$/.test(normChq) ? (normChq.replace(/^0+/, '') || '0') : normChq.toUpperCase();
+      const key = chq.chequeGroupId
+        ? `GRP:${chq.chequeGroupId}`
+        : (numericChq && numericChq !== '-')
+        ? `LEG:${numericChq}_${chq.chequeDate || 'nodate'}`
+        : `RAW:${chq.paymentId || chq.invoiceId}_${Math.random()}`;
+
+      const allocEntry: CustomerChequeAllocation = {
+        paymentId: chq.paymentId,
+        orderId: chq.invoiceId,
+        invoiceNumber: chq.invoiceNumber,
+        amount: Math.round((Number(chq.amount) || 0) * 100) / 100,
+        chequeStatus: chq.status,
+      };
 
       const existing = groupedMap.get(key);
       if (existing) {
         existing.amount = Math.round((existing.amount + chq.amount) * 100) / 100;
-        if (chq.invoiceNumber && !existing.invoiceNumbers.includes(chq.invoiceNumber)) {
+        if (chq.paymentId && existing.paymentIds && !existing.paymentIds.includes(chq.paymentId)) {
+          existing.paymentIds.push(chq.paymentId);
+        }
+        if (chq.invoiceNumber && existing.invoiceNumbers && !existing.invoiceNumbers.includes(chq.invoiceNumber)) {
           existing.invoiceNumbers.push(chq.invoiceNumber);
         }
-        existing.invoiceNumber = existing.invoiceNumbers.join(', ');
+        if (existing.allocations) {
+          existing.allocations.push(allocEntry);
+        }
+        existing.invoiceNumber = (existing.invoiceNumbers || []).join(', ');
+        if (existing.bankName === '-' && chq.bankName !== '-') {
+          existing.bankName = chq.bankName;
+        }
+        if (!existing.chequeDescription && chq.chequeDescription) {
+          existing.chequeDescription = chq.chequeDescription;
+        }
         if (chq.statusLabel === 'RETURNED') {
           existing.status = chq.status;
           existing.statusLabel = 'RETURNED';
@@ -1213,10 +1259,11 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
         const invNumbers = chq.invoiceNumber ? [chq.invoiceNumber] : [];
         groupedMap.set(key, {
           ...chq,
-          chequeNumber: normChq,
-          bankName: normBank,
+          chequeNumber: normChq || '-',
+          paymentIds: chq.paymentId ? [chq.paymentId] : [],
           invoiceNumbers: invNumbers,
           invoiceNumber: invNumbers.join(', '),
+          allocations: [allocEntry],
         });
       }
     });
@@ -2150,9 +2197,31 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                               {chq.bankName !== '-' ? chq.bankName : 'Bank Cheque'}
                             </span>
                             {chq.invoiceNumber && (
-                              <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
-                                for {chq.invoiceNumber}
-                              </span>
+                              Array.isArray(chq.allocations) && chq.allocations.length > 1 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cardKey = `${chq.chequeGroupId || chq.chequeNumber}-${i}`;
+                                    setExpandedChequeAllocations((prev) => ({
+                                      ...prev,
+                                      [cardKey]: !prev[cardKey],
+                                    }));
+                                  }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[10px] text-indigo-700 dark:text-indigo-300 font-mono font-semibold hover:bg-indigo-100 cursor-pointer"
+                                  title="Click to view per-invoice cheque allocation breakdown"
+                                >
+                                  <span>Bills: {chq.invoiceNumber}</span>
+                                  {expandedChequeAllocations[`${chq.chequeGroupId || chq.chequeNumber}-${i}`] ? (
+                                    <ChevronUp className="size-3 shrink-0" />
+                                  ) : (
+                                    <ChevronDown className="size-3 shrink-0" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
+                                  for {chq.invoiceNumber}
+                                </span>
+                              )
                             )}
                           </div>
 
@@ -2226,6 +2295,24 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                             )}
                           </div>
                         </div>
+
+                        {Array.isArray(chq.allocations) &&
+                          chq.allocations.length > 1 &&
+                          expandedChequeAllocations[`${chq.chequeGroupId || chq.chequeNumber}-${i}`] && (
+                            <div className="p-2 rounded-lg bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 space-y-1 text-[11px] font-mono">
+                              <div className="text-[10px] font-bold uppercase text-indigo-700 dark:text-indigo-300">
+                                Per-Invoice Allocation ({chq.allocations.length} Bills)
+                              </div>
+                              {chq.allocations.map((alloc, aIdx) => (
+                                <div key={alloc.paymentId || `${alloc.orderId}-${aIdx}`} className="flex items-center justify-between gap-2">
+                                  <span className="text-slate-700 dark:text-zinc-300">#{alloc.invoiceNumber}</span>
+                                  <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                                    Rs. {alloc.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
                         {chq.chequeDescription && (
                           <div
@@ -2322,7 +2409,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300 block mb-1">
-                    Payment Date
+                    {editMethod === 'CHEQUE' ? 'Date Received (Payment Date)' : 'Payment Date'}
                   </label>
                   <DatePicker
                     date={parseDateToObj(editDate)}
@@ -2332,6 +2419,15 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   />
                 </div>
               </div>
+
+              {editMethod === 'CHEQUE' && editDate && editDate > formatDateToString(new Date()) && (
+                <div className="p-2 rounded-lg border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                  <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <strong>Payment/Received Date is in the future</strong> — did you mean to enter this in <strong>Cheque Maturity Date</strong>?
+                  </span>
+                </div>
+              )}
 
               {/* Conditional Cheque Fields */}
               {editMethod === 'CHEQUE' && (
@@ -2381,7 +2477,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   <div className="grid grid-cols-2 gap-2.5 items-end">
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 block mb-1">
-                        Maturity Date <span className="text-rose-500">*</span>
+                        Cheque Maturity Date (Due Date) <span className="text-rose-500">*</span>
                       </label>
                       <DatePicker
                         date={parseDateToObj(editChequeDate)}

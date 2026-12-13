@@ -84,6 +84,9 @@ export interface ChequeRecord {
   chequeNumber?: string;
   bankName?: string;
   chequeDate?: string;
+  receivedDate?: string;
+  receivedDateYmd?: string;
+  createdAt?: string;
   invoiceNumber?: string;
   customerName?: string;
   customerPhone?: string;
@@ -132,11 +135,19 @@ export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
       displayAlert = rawAlert === 'DUE_THIS_WEEK' ? 'THIS WEEK' : rawAlert.replace(/_/g, ' ');
     }
 
+    const rawRcvd = r.receivedDateYmd || r.receivedDate || r.createdAt;
+    const formattedRcvd = rawRcvd
+      ? (/^\d{4}-\d{2}-\d{2}$/.test(String(rawRcvd).trim())
+          ? String(rawRcvd).trim()
+          : formatLocalYMD(rawRcvd))
+      : '-';
+
     return {
       ...r,
       chequeNumber: r.chequeNumber || '-',
       bankName: r.bankName || '-',
       chequeDate: r.chequeDate ? String(r.chequeDate).split('T')[0] : '-',
+      receivedDateYmd: formattedRcvd,
       invoiceNumber: r.invoiceNumber || '-',
       customerName: r.customerName || 'Walk-in Customer',
       chequeDescription: r.chequeDescription || r.description || '-',
@@ -233,6 +244,7 @@ export async function generateChequeLedgerPdf(
     r.chequeNumber,
     r.bankName,
     r.chequeDate,
+    r.receivedDateYmd || '-',
     r.invoiceNumber,
     r.customerName,
     r.chequeDescription,
@@ -247,11 +259,11 @@ export async function generateChequeLedgerPdf(
     startY: curY,
     margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
     theme: 'plain',
-    head: [['CHQ #', 'BANK', 'CHQ DATE', 'INV #', 'CUSTOMER', 'DESCRIPTION', 'AMOUNT (RS.)', 'STATUS', 'ALERT']],
+    head: [['CHQ #', 'BANK', 'MAT. DATE', 'RCVD', 'INV #', 'CUSTOMER', 'DESCRIPTION', 'AMOUNT (RS.)', 'STATUS', 'ALERT']],
     body: tableData,
     foot: [
       [
-        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 6, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 7, styles: { halign: 'right', fontStyle: 'bold' } },
         { content: formatAmountNum(totalAmount), styles: { halign: 'right', fontStyle: 'bold' } },
         { content: '', colSpan: 2 },
       ],
@@ -283,15 +295,16 @@ export async function generateChequeLedgerPdf(
       cellPadding: { top: 5, bottom: 5, left: 3, right: 3 },
     },
     columnStyles: {
-      0: { cellWidth: 52, halign: 'left', fontStyle: 'bold' },
-      1: { cellWidth: 42, halign: 'left' },
-      2: { cellWidth: 50, halign: 'left' },
-      3: { cellWidth: 42, halign: 'left' },
-      4: { cellWidth: 68, halign: 'left' },
-      5: { cellWidth: 88.28, halign: 'left' },
-      6: { cellWidth: 56, halign: 'right' },
-      7: { cellWidth: 54, halign: 'center', fontStyle: 'bold' },
-      8: { cellWidth: 58, halign: 'center' },
+      0: { cellWidth: 46, halign: 'left', fontStyle: 'bold' },
+      1: { cellWidth: 38, halign: 'left' },
+      2: { cellWidth: 46, halign: 'left' },
+      3: { cellWidth: 46, halign: 'left' },
+      4: { cellWidth: 38, halign: 'left' },
+      5: { cellWidth: 62, halign: 'left' },
+      6: { cellWidth: 80.28, halign: 'left' },
+      7: { cellWidth: 54, halign: 'right' },
+      8: { cellWidth: 48, halign: 'center', fontStyle: 'bold' },
+      9: { cellWidth: 52, halign: 'center' },
     },
     rowPageBreak: 'avoid',
     pageBreak: 'auto',

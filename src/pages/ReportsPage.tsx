@@ -1645,7 +1645,7 @@ export const ReportsPage: React.FC = () => {
       return;
     }
 
-    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Invoice', 'Customer', 'Phone', 'Description', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
+    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Received Date', 'Invoice', 'Customer', 'Phone', 'Description', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
     let sumAmount = 0;
 
     const rows = items.map((r: any) => {
@@ -1662,11 +1662,13 @@ export const ReportsPage: React.FC = () => {
           : rawAlert.replace(/_/g, ' ');
       const amt = Number(r.amount || 0);
       sumAmount += amt;
+      const rcvdYmd = r.receivedDateYmd || (r.receivedDate ? formatLocalYMD(r.receivedDate) : (r.createdAt ? formatLocalYMD(r.createdAt) : ''));
 
       return [
         String(r.chequeNumber || ''),
         String(r.bankName || ''),
         String(r.chequeDate || ''),
+        String(rcvdYmd || ''),
         String(r.invoiceNumber || ''),
         String(r.customerName || ''),
         String(r.customerPhone || ''),
@@ -1679,6 +1681,7 @@ export const ReportsPage: React.FC = () => {
 
     const footerRow = [
       `TOTAL (${items.length} Cheques)`,
+      '',
       '',
       '',
       '',
@@ -1701,9 +1704,9 @@ export const ReportsPage: React.FC = () => {
       headers,
       rows,
       footerRow,
-      textColumns: [0, 1, 2, 3, 4, 5, 6, 8, 9],
-      currencyColumns: [7],
-      minColWidths: [18, 22, 16, 16, 24, 16, 26, 18, 14, 20],
+      textColumns: [0, 1, 2, 3, 4, 5, 6, 7, 9, 10],
+      currencyColumns: [8],
+      minColWidths: [18, 22, 16, 16, 16, 24, 16, 26, 18, 14, 20],
     });
     toast.success('Cheque ledger exported to Excel successfully!');
   };
@@ -4995,9 +4998,14 @@ export const ReportsPage: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono shrink-0">
-                            <Calendar className="size-3" />
-                            <span>{row.chequeDate || '-'}</span>
+                          <div className="text-right text-[11px] font-mono shrink-0 leading-tight">
+                            <div className="flex items-center justify-end gap-1 text-slate-700 dark:text-zinc-200 font-semibold">
+                              <Calendar className="size-3 text-amber-500" />
+                              <span>{row.chequeDate || '-'}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 dark:text-zinc-500">
+                              Rcvd: {row.receivedDateYmd || formatLocalYMD(row.receivedDate || row.createdAt)}
+                            </div>
                           </div>
                         </div>
 
@@ -6049,8 +6057,13 @@ export const ReportsPage: React.FC = () => {
                               <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
                                 {row.bankName !== '-' ? row.bankName : '-'}
                               </td>
-                              <td className="py-2.5 px-3 text-slate-500 font-mono whitespace-nowrap">
-                                {row.chequeDate || '-'}
+                              <td className="py-2.5 px-3 font-mono whitespace-nowrap leading-tight">
+                                <div className="font-semibold text-slate-800 dark:text-zinc-200">
+                                  {row.chequeDate || '-'}
+                                </div>
+                                <div className="text-[10px] text-slate-400 dark:text-zinc-500">
+                                  Rcvd: {row.receivedDateYmd || formatLocalYMD(row.receivedDate || row.createdAt)}
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 font-mono font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">
                                 {row.invoiceNumber || '-'}

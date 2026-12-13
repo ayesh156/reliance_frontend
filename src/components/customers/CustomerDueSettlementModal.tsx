@@ -1245,7 +1245,7 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                        Maturity Date <span className="text-rose-500">*</span>
+                        Cheque Maturity Date (Due Date) <span className="text-rose-500">*</span>
                       </label>
                       <DatePicker
                         date={parseDateString(quickChequeDate)}
@@ -1262,7 +1262,7 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
                 {/* Payment Timestamp Row */}
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                    Payment Date &amp; Timestamp *
+                    {quickPayMethod === 'CHEQUE' ? 'Date Received (Payment Date) *' : 'Payment Date & Timestamp *'}
                   </label>
                   <div className="flex flex-col sm:flex-row gap-2.5 w-full">
                     <DateTimePicker
@@ -1271,6 +1271,11 @@ export const CustomerDueSettlementModal: React.FC<CustomerDueSettlementModalProp
                       className="w-full"
                     />
                   </div>
+                  {quickPayMethod === 'CHEQUE' && quickPayDateTime && quickPayDateTime.slice(0, 10) > formatDateToString(new Date()) && (
+                    <div className="p-2 rounded-lg border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300">
+                      <strong>Payment/Received Date is in the future</strong> — did you mean to enter this in <strong>Cheque Maturity Date</strong>?
+                    </div>
+                  )}
                 </div>
 
                 {quickPayMethod !== 'CHEQUE' && (
