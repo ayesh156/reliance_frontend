@@ -219,6 +219,9 @@ export const ReportsPage: React.FC = () => {
     const t = (searchParams.get('chequeTab') || '').toUpperCase();
     return (t === 'PENDING' || t === 'REALIZED' || t === 'BOUNCED' || t === 'ALL') ? t : 'PENDING';
   });
+  const [chequeDescriptionFilter, setChequeDescriptionFilter] = useState<string>(() => {
+    return searchParams.get('description') || 'ALL';
+  });
 
   // User / Sales Rep Filter & Staff Directory
   const [selectedUserId, setSelectedUserId] = useState<string>(initialUserId);
@@ -386,8 +389,13 @@ export const ReportsPage: React.FC = () => {
         nextParams.set('viewMode', 'active');
       }
     }
-    if (activeModule === 'cheques' && activeChequeTab !== 'PENDING') {
-      nextParams.set('chequeTab', activeChequeTab);
+    if (activeModule === 'cheques') {
+      if (activeChequeTab !== 'PENDING') {
+        nextParams.set('chequeTab', activeChequeTab);
+      }
+      if (chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL') {
+        nextParams.set('description', chequeDescriptionFilter);
+      }
     }
     if (activeModule === 'product-shops' && selectedProductShopId !== 'ALL') {
       nextParams.set('productId', selectedProductShopId);
@@ -429,6 +437,7 @@ export const ReportsPage: React.FC = () => {
     productionProductId,
     productionViewMode,
     activeChequeTab,
+    chequeDescriptionFilter,
     selectedProductShopId,
     customerDueStatus,
     customerTypeFilter,
@@ -529,6 +538,9 @@ export const ReportsPage: React.FC = () => {
         params.set('customerId', monthlyCustomerId);
       }
     }
+    if (activeModule === 'cheques' && chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL') {
+      params.set('description', chequeDescriptionFilter);
+    }
 
     if (activePreset === 'custom' && customRange?.from) {
       const startStr = format(customRange.from, 'yyyy-MM-dd');
@@ -582,12 +594,15 @@ export const ReportsPage: React.FC = () => {
   const customFromTime = customRange?.from ? customRange.from.getTime() : null;
   const customToTime = customRange?.to ? customRange.to.getTime() : null;
 
-  // Auto-reset pagination state to Page 1 whenever switching domain tabs, presets, custom date range, or stage/viewMode filters
+  // Reset search query when switching domain modules, and fetch report on filter changes
+  useEffect(() => {
+    setSearchQuery('');
+  }, [activeModule]);
+
   useEffect(() => {
     fetchReport();
-    setSearchQuery('');
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionProductId, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionProductId, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId, chequeDescriptionFilter]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -679,6 +694,9 @@ export const ReportsPage: React.FC = () => {
       }
       if (isSizeFilterSupported && selectedSizeFilter !== 'ALL') {
         params.set('size', selectedSizeFilter);
+      }
+      if (activeModule === 'cheques' && searchQuery.trim()) {
+        params.set('search', searchQuery.trim());
       }
       const dateTag = formatLocalYMD(reportData?.dateFilter?.startDate);
 
@@ -1336,6 +1354,80 @@ export const ReportsPage: React.FC = () => {
   };
 
   const summary = reportData?.summary || {};
+
+  // Recalculate Cheque Ledger KPIs & tab counts live when free-text searchQuery is active
+  const chequeDisplaySummary = useMemo(() => {
+    if (activeModule !== 'cheques' || !reportData) return summary;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return summary;
+
+    const allItems: any[] = Array.isArray(reportData.tableItems) ? reportData.tableItems : [];
+    const matching = allItems.filter((row: any) =>
+      Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
+    );
+
+    let totalPendingAmount = 0;
+    let pendingCount = 0;
+    let totalRealizedAmount = 0;
+    let realizedCount = 0;
+    let totalBouncedAmount = 0;
+    let bounceCount = 0;
+    let overdueCount = 0;
+    let overdueAmount = 0;
+
+    for (const item of matching) {
+      const amt = Number(item.amount) || 0;
+      const st = String(item.status || '').toUpperCase();
+      if (st === 'PENDING') {
+        pendingCount += 1;
+        totalPendingAmount += amt;
+        if (item.maturityAlert === 'OVERDUE') {
+          overdueCount += 1;
+          overdueAmount += amt;
+        }
+      } else if (st === 'CLEARED') {
+        realizedCount += 1;
+        totalRealizedAmount += amt;
+      } else if (st === 'BOUNCED') {
+        bounceCount += 1;
+        totalBouncedAmount += amt;
+      }
+    }
+
+    return {
+      ...summary,
+      totalChequesCount: matching.length,
+      totalPendingAmount: Math.round(totalPendingAmount * 100) / 100,
+      pendingCount,
+      totalRealizedAmount: Math.round(totalRealizedAmount * 100) / 100,
+      realizedCount,
+      totalBouncedAmount: Math.round(totalBouncedAmount * 100) / 100,
+      bounceCount,
+      overdueCount,
+      overdueAmount: Math.round(overdueAmount * 100) / 100,
+    };
+  }, [activeModule, reportData, summary, searchQuery]);
+
+  const chequeDescriptionOptions = useMemo<SearchableSelectOption[]>(() => {
+    if (activeModule !== 'cheques') return [];
+    const tags: Array<{ label: string; count: number; totalAmount: number }> =
+      Array.isArray(reportData?.descriptionTags) ? reportData.descriptionTags : [];
+    const emptyCount = Number(reportData?.emptyDescriptionCount || 0);
+
+    const opts: SearchableSelectOption[] = [
+      { value: 'ALL', label: `All Descriptions (${summary.totalChequesCount || 0})` },
+    ];
+    if (emptyCount > 0) {
+      opts.push({ value: '__EMPTY__', label: `No Description (${emptyCount})` });
+    }
+    for (const tag of tags) {
+      opts.push({
+        value: tag.label,
+        label: `${tag.label} (${tag.count})`,
+      });
+    }
+    return opts;
+  }, [activeModule, reportData, summary.totalChequesCount]);
   const allRows: any[] = useMemo(() => {
     if (activeModule === 'cheques' && reportData) {
       const rawCheques =
@@ -1532,7 +1624,14 @@ export const ReportsPage: React.FC = () => {
           : (reportData.tableItems || []))
       : (reportData.tableItems || []);
 
-    const items = [...rawItems].sort((a: any, b: any) => {
+    const q = searchQuery.trim().toLowerCase();
+    const filteredRaw = q
+      ? rawItems.filter((row: any) =>
+          Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
+        )
+      : rawItems;
+
+    const items = [...filteredRaw].sort((a: any, b: any) => {
       const tA = a.chequeDate && a.chequeDate !== '-' ? new Date(a.chequeDate).getTime() : Infinity;
       const tB = b.chequeDate && b.chequeDate !== '-' ? new Date(b.chequeDate).getTime() : Infinity;
       const safeA = isNaN(tA) ? Infinity : tA;
@@ -1554,8 +1653,13 @@ export const ReportsPage: React.FC = () => {
       const isRealized = rawStatus === 'REALIZED' || rawStatus === 'CLEARED' || rawStatus === 'COMPLETE';
       const isReturned = rawStatus === 'BOUNCED' || rawStatus === 'RETURNED';
       const statusDisplay = isRealized ? 'COMPLETE' : isReturned ? 'RETURNED' : (r.statusLabel || r.status || '');
-      const rawAlert = String(r.maturityAlert ?? r.alert ?? '').trim();
-      const alertDisplay = isRealized || rawAlert === 'N/A' ? '' : rawAlert;
+      const rawAlert = String(r.maturityAlert ?? r.alert ?? '').trim().toUpperCase();
+      const alertDisplay =
+        isRealized || rawAlert === 'N/A' || !rawAlert
+          ? ''
+          : rawAlert === 'DUE_THIS_WEEK'
+          ? 'THIS WEEK'
+          : rawAlert.replace(/_/g, ' ');
       const amt = Number(r.amount || 0);
       sumAmount += amt;
 
@@ -1587,8 +1691,12 @@ export const ReportsPage: React.FC = () => {
     ];
 
     const tabSlug = activeChequeTab === 'BOUNCED' ? 'returned' : activeChequeTab.toLowerCase();
+    const descSlug =
+      chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL'
+        ? `-${chequeDescriptionFilter === '__EMPTY__' ? 'untagged' : chequeDescriptionFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`
+        : '';
     exportToXlsx({
-      filename: `cheque-ledger-${tabSlug}-${formatLocalYMD(new Date())}.xlsx`,
+      filename: `cheque-ledger-${tabSlug}${descSlug}-${formatLocalYMD(new Date())}.xlsx`,
       sheetName: `Cheques - ${activeChequeTab === 'BOUNCED' ? 'RETURNED' : activeChequeTab}`,
       headers,
       rows,
@@ -2406,14 +2514,14 @@ export const ReportsPage: React.FC = () => {
 
     if (activeModule === 'cheques') {
       return [
-        { name: 'Pending', value: summary.totalPendingAmount || 0, count: summary.pendingCount || 0 },
-        { name: 'Realized', value: summary.totalRealizedAmount || 0, count: summary.realizedCount || 0 },
-        { name: 'Returned', value: summary.totalBouncedAmount || 0, count: summary.bounceCount || 0 },
+        { name: 'Pending', value: chequeDisplaySummary.totalPendingAmount || 0, count: chequeDisplaySummary.pendingCount || 0 },
+        { name: 'Realized', value: chequeDisplaySummary.totalRealizedAmount || 0, count: chequeDisplaySummary.realizedCount || 0 },
+        { name: 'Returned', value: chequeDisplaySummary.totalBouncedAmount || 0, count: chequeDisplaySummary.bounceCount || 0 },
       ];
     }
 
     return [];
-  }, [reportData, activeModule, summary]);
+  }, [reportData, activeModule, summary, chequeDisplaySummary]);
 
   const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'];
 
@@ -3931,23 +4039,23 @@ export const ReportsPage: React.FC = () => {
               <>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Pending Receivables</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400">{formatRs(summary.totalPendingAmount)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.pendingCount || 0} Cheques Awaiting Clearance</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-amber-600 dark:text-amber-400">{formatRs(chequeDisplaySummary.totalPendingAmount)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{chequeDisplaySummary.pendingCount || 0} Cheques Awaiting Clearance</p>
                 </div>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Cleared / Realized</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">{formatRs(summary.totalRealizedAmount)}</p>
-                  <p className="text-[11px] text-slate-400 mt-1">{summary.realizedCount || 0} Cleared Inflow Cheques</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">{formatRs(chequeDisplaySummary.totalRealizedAmount)}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{chequeDisplaySummary.realizedCount || 0} Cleared Inflow Cheques</p>
                 </div>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Returned</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400">{summary.bounceCount || 0} Cheques</p>
-                  <p className="text-[11px] text-rose-500 mt-1">{formatRs(summary.totalBouncedAmount)} Returned Value</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-rose-600 dark:text-rose-400">{chequeDisplaySummary.bounceCount || 0} Cheques</p>
+                  <p className="text-[11px] text-rose-500 mt-1">{formatRs(chequeDisplaySummary.totalBouncedAmount)} Returned Value</p>
                 </div>
                 <div className={`p-3 sm:p-4 rounded-2xl border ${dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <p className="text-xs font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">Overdue Maturities</p>
-                  <p className="text-lg md:text-xl font-bold mt-1 text-purple-600 dark:text-purple-400">{formatRs(summary.overdueAmount)}</p>
-                  <p className="text-[11px] text-purple-500 mt-1">{summary.overdueCount || 0} Overdue Cheques</p>
+                  <p className="text-lg md:text-xl font-bold mt-1 text-purple-600 dark:text-purple-400">{formatRs(chequeDisplaySummary.overdueAmount)}</p>
+                  <p className="text-[11px] text-purple-500 mt-1">{chequeDisplaySummary.overdueCount || 0} Overdue Cheques</p>
                 </div>
               </>
             )}
@@ -4215,7 +4323,7 @@ export const ReportsPage: React.FC = () => {
                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeChequeTab === 'PENDING' ? 'bg-amber-600 text-white' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                     }`}>
-                      {summary.pendingCount || 0}
+                      {chequeDisplaySummary.pendingCount || 0}
                     </span>
                   </button>
 
@@ -4236,7 +4344,7 @@ export const ReportsPage: React.FC = () => {
                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeChequeTab === 'REALIZED' ? 'bg-emerald-700 text-white' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                     }`}>
-                      {summary.realizedCount || 0}
+                      {chequeDisplaySummary.realizedCount || 0}
                     </span>
                   </button>
 
@@ -4257,7 +4365,7 @@ export const ReportsPage: React.FC = () => {
                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeChequeTab === 'BOUNCED' ? 'bg-rose-700 text-white' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                     }`}>
-                      {summary.bounceCount || 0}
+                      {chequeDisplaySummary.bounceCount || 0}
                     </span>
                   </button>
 
@@ -4278,10 +4386,57 @@ export const ReportsPage: React.FC = () => {
                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeChequeTab === 'ALL' ? 'bg-slate-900 dark:bg-zinc-300 text-white dark:text-zinc-900' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                     }`}>
-                      {summary.totalChequesCount || 0}
+                      {chequeDisplaySummary.totalChequesCount || 0}
                     </span>
                   </button>
                 </div>
+
+                {/* Description / Party Tag Filter (Cheque Ledger) */}
+                <div className="w-full sm:w-72">
+                  <SearchableSelect
+                    value={chequeDescriptionFilter}
+                    onValueChange={(val) => {
+                      setChequeDescriptionFilter(val || 'ALL');
+                      setCurrentPage(1);
+                    }}
+                    options={chequeDescriptionOptions}
+                    placeholder="Filter by Description / Party..."
+                    searchPlaceholder="Search SKY LINE, AB IMPORTS, Thread..."
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Active Scoped Filter Pill for Cheque Ledger */}
+            {activeModule === 'cheques' && (chequeDescriptionFilter !== 'ALL' || searchQuery.trim() !== '') && (
+              <div className="px-4 py-2 border-b border-slate-200 dark:border-zinc-800 bg-blue-50/70 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 text-white font-semibold">
+                    Filtered by:{' '}
+                    {chequeDescriptionFilter !== 'ALL'
+                      ? (chequeDescriptionFilter === '__EMPTY__' ? 'No Description' : chequeDescriptionFilter)
+                      : ''}
+                    {chequeDescriptionFilter !== 'ALL' && searchQuery.trim() ? ' + ' : ''}
+                    {searchQuery.trim() ? `"${searchQuery.trim()}"` : ''}
+                    {' • '}
+                    {filteredRows.length} Cheques
+                    {' • '}
+                    {formatRs(filteredRows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0))}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChequeDescriptionFilter('ALL');
+                    setSearchQuery('');
+                    setCurrentPage(1);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                  Clear Filter
+                </button>
               </div>
             )}
 

@@ -101,13 +101,14 @@ export interface ChequeLedgerPdfOptions {
   dateRangeLabel?: string;
   generatedBy?: string;
   filename?: string;
+  filterNote?: string;
 }
 
 /**
  * ⭐ Requirement: Intercept row mapping logic when generating Cheque Ledger PDF.
  * If a cheque's status is 'REALIZED' (or 'CLEARED'), explicitly change its display
- * status string to "COMPLETE" in the PDF, and replace the 'N/A' in the alert column
- * with an empty string "" to clean up the report.
+ * status string to "COMPLETE" in the PDF, replace 'N/A' in the alert column
+ * with an empty string "", and format 'DUE_THIS_WEEK' cleanly as 'THIS WEEK'.
  */
 export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
   const sortedRows = [...rawRows].sort((a, b) => {
@@ -125,10 +126,10 @@ export function formatChequeLedgerPdfRows(rawRows: ChequeRecord[]): any[] {
     const isReturned = rawStatus === 'BOUNCED' || rawStatus === 'RETURNED';
 
     const displayStatus = isRealized ? 'COMPLETE' : isReturned ? 'RETURNED' : (r.statusLabel || r.status || '-');
-    const rawAlert = String(r.alert ?? r.maturityAlert ?? '').trim();
+    const rawAlert = String(r.alert ?? r.maturityAlert ?? '').trim().toUpperCase();
     let displayAlert = '';
     if (!isRealized && rawAlert && rawAlert !== 'N/A') {
-      displayAlert = rawAlert;
+      displayAlert = rawAlert === 'DUE_THIS_WEEK' ? 'THIS WEEK' : rawAlert.replace(/_/g, ' ');
     }
 
     return {
@@ -177,7 +178,8 @@ export async function generateChequeLedgerPdf(
   const contentWidth = rightMargin - startX;
 
   const reportTitle = 'CHEQUE LEDGER';
-  const dateLabel = options.dateRangeLabel || reportData.dateFilter?.presetLabel || 'This Year';
+  const baseDateLabel = options.dateRangeLabel || reportData.dateFilter?.presetLabel || 'This Year';
+  const dateLabel = options.filterNote ? `${baseDateLabel} | Filter: ${options.filterNote}` : baseDateLabel;
   const generatedTimestamp = formatReportTimestamp();
   const generatedBy = options.generatedBy || 'System Administrator';
 
@@ -284,8 +286,8 @@ export async function generateChequeLedgerPdf(
       0: { cellWidth: 52, halign: 'left', fontStyle: 'bold' },
       1: { cellWidth: 42, halign: 'left' },
       2: { cellWidth: 50, halign: 'left' },
-      3: { cellWidth: 38, halign: 'left' },
-      4: { cellWidth: 72, halign: 'left' },
+      3: { cellWidth: 42, halign: 'left' },
+      4: { cellWidth: 68, halign: 'left' },
       5: { cellWidth: 88.28, halign: 'left' },
       6: { cellWidth: 56, halign: 'right' },
       7: { cellWidth: 54, halign: 'center', fontStyle: 'bold' },

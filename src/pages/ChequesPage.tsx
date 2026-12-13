@@ -24,6 +24,7 @@ import {
   DialogFooter,
 } from '../components/ui/dialog';
 import { TablePagination } from '../components/common/TablePagination';
+import { SearchableSelect, type SearchableSelectOption } from '../components/ui/searchable-select';
 import { toast } from 'react-toastify';
 import {
   Search,
@@ -38,12 +39,26 @@ import {
   Loader2,
   Phone,
   SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+
+export interface CustomerChequeAllocation {
+  paymentId: number;
+  orderId: number;
+  invoiceNumber: string;
+  amount: number;
+  chequeStatus: string;
+}
 
 export interface CustomerChequeItem {
   id: number;
+  paymentIds?: number[];
+  chequeGroupId?: string;
   orderId: number;
   invoiceNumber: string;
+  invoiceNumbers?: string[];
+  allocations?: CustomerChequeAllocation[];
   customerId: number | null;
   customerName: string;
   customerPhone: string;
@@ -144,6 +159,10 @@ export const ChequesPage: React.FC = () => {
   // Filter & Search State
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  const [descriptionFilter, setDescriptionFilter] = useState<string>('ALL');
+  const [descriptionTags, setDescriptionTags] = useState<Array<{ label: string; count: number; totalAmount: number }>>([]);
+  const [emptyDescriptionCount, setEmptyDescriptionCount] = useState<number>(0);
+  const [expandedAllocations, setExpandedAllocations] = useState<Record<number, boolean>>({});
   const [statusTab, setStatusTab] = useState<StatusTab>('ALL');
   const [dateField, setDateField] = useState<'chequeDate' | 'createdAt'>('chequeDate');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
@@ -217,19 +236,26 @@ export const ChequesPage: React.FC = () => {
   }, [datePreset, customRange]);
 
   /**
-   * Fetches all customer cheques matching current search, status, and date filters.
+   * Fetches all consolidated physical customer cheques matching current search,
+   * description/party tag, status, and date filters.
    */
   const fetchCheques = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (debouncedSearch) params.set('search', debouncedSearch);
+      if (descriptionFilter && descriptionFilter !== 'ALL') params.set('description', descriptionFilter);
       params.set('status', activeDateParams.forceOverdue ? 'OVERDUE' : statusTab);
       params.set('dateField', dateField);
       if (activeDateParams.startDate) params.set('startDate', activeDateParams.startDate);
       if (activeDateParams.endDate) params.set('endDate', activeDateParams.endDate);
 
-      const res = await get<{ summary: ChequesSummary; cheques: CustomerChequeItem[] }>(
+      const res = await get<{
+        summary: ChequesSummary;
+        cheques: CustomerChequeItem[];
+        descriptionTags?: Array<{ label: string; count: number; totalAmount: number }>;
+        emptyDescriptionCount?: number;
+      }>(
         `/payments/cheques?${params.toString()}`
       );
       const rawCheques = Array.isArray(res?.cheques) ? res.cheques : [];
@@ -243,12 +269,14 @@ export const ChequesPage: React.FC = () => {
       });
       setCheques(sortedCheques);
       if (res?.summary) setSummary(res.summary);
+      if (Array.isArray(res?.descriptionTags)) setDescriptionTags(res.descriptionTags);
+      if (typeof res?.emptyDescriptionCount === 'number') setEmptyDescriptionCount(res.emptyDescriptionCount);
     } catch (err: any) {
       toast.error(err?.message || 'Failed to load customer cheques');
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusTab, dateField, activeDateParams]);
+  }, [debouncedSearch, descriptionFilter, statusTab, dateField, activeDateParams]);
 
   useEffect(() => {
     fetchCheques();
@@ -257,7 +285,24 @@ export const ChequesPage: React.FC = () => {
   // Reset pagination whenever filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusTab, dateField, datePreset, customRange]);
+  }, [debouncedSearch, descriptionFilter, statusTab, dateField, datePreset, customRange]);
+
+  const descriptionFilterOptions = useMemo<SearchableSelectOption[]>(() => {
+    const opts: SearchableSelectOption[] = [
+      { value: 'ALL', label: 'All Descriptions' },
+    ];
+    if (emptyDescriptionCount > 0) {
+      opts.push({ value: '__EMPTY__', label: `No Description (${emptyDescriptionCount})` });
+    }
+    for (const tag of descriptionTags) {
+      opts.push({ value: tag.label, label: `${tag.label} (${tag.count})` });
+    }
+    return opts;
+  }, [descriptionTags, emptyDescriptionCount]);
+
+  const toggleAllocationExpand = (chequeId: number) => {
+    setExpandedAllocations((prev) => ({ ...prev, [chequeId]: !prev[chequeId] }));
+  };
 
   // Pagination math
   const totalPages = Math.max(1, Math.ceil(cheques.length / PAGE_SIZE));
@@ -334,6 +379,7 @@ export const ChequesPage: React.FC = () => {
       const res = await patch<any>(`/payments/cheques/${returnModalCheque.id}/status`, {
         chequeStatus: 'BOUNCED',
         chequeDescription: returnDescription.trim(),
+        paymentIds: returnModalCheque.paymentIds,
       });
       toast.success(res?.message || 'Cheque marked as Returned and added to customer due.');
       setReturnModalCheque(null);
@@ -364,6 +410,7 @@ export const ChequesPage: React.FC = () => {
       const res = await patch<any>(`/payments/cheques/${clearModalCheque.id}/status`, {
         chequeStatus: 'CLEARED',
         chequeDescription: clearDescription.trim(),
+        paymentIds: clearModalCheque.paymentIds,
       });
       toast.success(res?.message || 'Cheque marked as Cleared.');
       setClearModalCheque(null);
@@ -393,6 +440,7 @@ export const ChequesPage: React.FC = () => {
     try {
       await patch(`/payments/cheques/${noteModalCheque.id}/description`, {
         chequeDescription: noteDescription.trim(),
+        paymentIds: noteModalCheque.paymentIds,
       });
       toast.success('Cheque note updated.');
       setNoteModalCheque(null);
@@ -415,13 +463,15 @@ export const ChequesPage: React.FC = () => {
   const activeFilterCount =
     (dateField !== 'chequeDate' ? 1 : 0) +
     (datePreset !== 'all' ? 1 : 0) +
-    (statusTab !== 'ALL' ? 1 : 0);
+    (statusTab !== 'ALL' ? 1 : 0) +
+    (descriptionFilter !== 'ALL' ? 1 : 0);
 
   const handleResetFilters = () => {
     setDateField('chequeDate');
     setDatePreset('all');
     setCustomRange(undefined);
     setStatusTab('ALL');
+    setDescriptionFilter('ALL');
   };
 
   const datePresets: Array<{ id: DatePreset; label: string }> = [
@@ -605,6 +655,18 @@ export const ChequesPage: React.FC = () => {
               </button>
             )}
           </div>
+
+          {/* Inline Description / Party Filter */}
+          <div className="shrink-0 w-[230px]">
+            <SearchableSelect
+              value={descriptionFilter}
+              onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
+              options={descriptionFilterOptions}
+              placeholder="Filter by Description / Party..."
+              searchPlaceholder="Search SKY LINE, AB IMPORTS..."
+              className="w-full h-10 text-xs"
+            />
+          </div>
           <Button
             type="button"
             variant="outline"
@@ -628,6 +690,14 @@ export const ChequesPage: React.FC = () => {
         {/* Mobile & Tablet Collapsible Filter Drawer */}
         {mobileFiltersOpen && (
           <div className="lg:hidden pt-3 border-t border-slate-100 dark:border-zinc-800/70 space-y-3">
+            <SearchableSelect
+              value={descriptionFilter}
+              onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
+              options={descriptionFilterOptions}
+              placeholder="Filter by Description / Party..."
+              searchPlaceholder="Search SKY LINE, AB IMPORTS, Thread..."
+              className="w-full h-10 text-xs"
+            />
             <div className="flex flex-col sm:flex-row gap-2">
               <div
                 className={`h-10 inline-flex items-center rounded-lg p-1 border w-fit ${
@@ -746,6 +816,18 @@ export const ChequesPage: React.FC = () => {
                 <X className="size-3.5" />
               </button>
             )}
+          </div>
+
+          {/* Inline Description / Party Filter */}
+          <div className="shrink-0 w-[230px]">
+            <SearchableSelect
+              value={descriptionFilter}
+              onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
+              options={descriptionFilterOptions}
+              placeholder="Filter by Description / Party..."
+              searchPlaceholder="Search SKY LINE, AB IMPORTS..."
+              className="w-full h-10 text-xs"
+            />
           </div>
 
           {/* Inline Date Field Segmented Toggle */}
@@ -930,9 +1012,25 @@ export const ChequesPage: React.FC = () => {
                             <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400">
                               <Phone className="size-3" /> {chq.customerPhone}
                             </span>
-                            <Badge variant="outline" className="text-[10px] font-mono">
-                              #{chq.invoiceNumber}
-                            </Badge>
+                            {Array.isArray(chq.allocations) && chq.allocations.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleAllocationExpand(chq.id)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/40 cursor-pointer"
+                                title="Click to view per-invoice cheque allocation breakdown"
+                              >
+                                <span>{chq.allocations.length} Bills: {chq.invoiceNumber}</span>
+                                {expandedAllocations[chq.id] ? (
+                                  <ChevronUp className="size-3 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="size-3 shrink-0" />
+                                )}
+                              </button>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] font-mono">
+                                #{chq.invoiceNumber}
+                              </Badge>
+                            )}
                             {chq.customerId && (
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
@@ -945,6 +1043,16 @@ export const ChequesPage: React.FC = () => {
                               </span>
                             )}
                           </div>
+                          {Array.isArray(chq.allocations) && chq.allocations.length > 1 && expandedAllocations[chq.id] && (
+                            <div className="mt-1.5 p-2 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-1 text-[11px] font-mono">
+                              {chq.allocations.map((alloc) => (
+                                <div key={alloc.paymentId} className="flex items-center justify-between gap-3">
+                                  <span className="text-slate-700 dark:text-zinc-300">#{alloc.invoiceNumber}</span>
+                                  <span className="font-semibold text-slate-900 dark:text-zinc-100">{formatRs(alloc.amount)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </td>
 
                         {/* Dates & Timeline */}
@@ -1103,10 +1211,25 @@ export const ChequesPage: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-slate-800 dark:text-zinc-200">{chq.customerName}</span>
-                        <span className="mx-1.5 text-slate-300 dark:text-zinc-700">•</span>
-                        <span className="font-mono text-slate-500 dark:text-zinc-400">#{chq.invoiceNumber}</span>
+                        <span className="text-slate-300 dark:text-zinc-700">•</span>
+                        {Array.isArray(chq.allocations) && chq.allocations.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleAllocationExpand(chq.id)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-semibold cursor-pointer"
+                          >
+                            <span>{chq.allocations.length} Bills: {chq.invoiceNumber}</span>
+                            {expandedAllocations[chq.id] ? (
+                              <ChevronUp className="size-3 shrink-0" />
+                            ) : (
+                              <ChevronDown className="size-3 shrink-0" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="font-mono text-slate-500 dark:text-zinc-400">#{chq.invoiceNumber}</span>
+                        )}
                       </div>
                       {chq.customerId && (
                         <span
@@ -1120,6 +1243,16 @@ export const ChequesPage: React.FC = () => {
                         </span>
                       )}
                     </div>
+                    {Array.isArray(chq.allocations) && chq.allocations.length > 1 && expandedAllocations[chq.id] && (
+                      <div className="p-2 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-1 text-[11px] font-mono">
+                        {chq.allocations.map((alloc) => (
+                          <div key={alloc.paymentId} className="flex items-center justify-between gap-3">
+                            <span className="text-slate-700 dark:text-zinc-300">#{alloc.invoiceNumber}</span>
+                            <span className="font-semibold text-slate-900 dark:text-zinc-100">{formatRs(alloc.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-zinc-400">
                       <span>Maturity: {formatLocalYMD(chq.maturityDate)}</span>
