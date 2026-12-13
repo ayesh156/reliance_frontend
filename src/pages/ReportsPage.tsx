@@ -4411,116 +4411,130 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
 
-            {/* Active Scoped Filter Pill for Cheque Ledger */}
-            {activeModule === 'cheques' && (chequeDescriptionFilter !== 'ALL' || searchQuery.trim() !== '') && (
-              <div className="px-4 py-2 border-b border-slate-200 dark:border-zinc-800 bg-blue-50/70 dark:bg-blue-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 text-white font-semibold">
-                    Filtered by:{' '}
-                    {chequeDescriptionFilter !== 'ALL'
-                      ? (chequeDescriptionFilter === '__EMPTY__' ? 'No Description' : chequeDescriptionFilter)
-                      : ''}
-                    {chequeDescriptionFilter !== 'ALL' && searchQuery.trim() ? ' + ' : ''}
-                    {searchQuery.trim() ? `"${searchQuery.trim()}"` : ''}
-                    {' • '}
-                    {filteredRows.length} Cheques
-                    {' • '}
-                    {formatRs(filteredRows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0))}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChequeDescriptionFilter('ALL');
-                    setSearchQuery('');
-                    setCurrentPage(1);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
-                >
-                  <X className="size-3.5" />
-                  Clear Filter
-                </button>
-              </div>
-            )}
+            {/* Unified Single-Row Table Toolbar: Search + Inline Filters + Active Filter Pill + Single Clear + Showing Count */}
+            {(() => {
+              const trimmedSearch = searchQuery.trim();
+              const hasDescFilter = activeModule === 'cheques' && chequeDescriptionFilter !== 'ALL';
+              const hasSizeFilter = isSizeFilterSupported && selectedSizeFilter !== 'ALL';
+              const hasAnyTableFilter = Boolean(trimmedSearch || hasDescFilter || hasSizeFilter);
 
-            {/* Table Search & Meta Header */}
-            <div className="p-4 border-b border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <div className="relative w-full sm:w-72">
-                  <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <Input
-                    placeholder={activeModule === 'product-shops' ? 'Search product, shop name, town, or #INV...' : 'Search records...'}
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setCurrentPage(1);
-                    }}
-                    className="pl-9 h-9 text-xs dark:bg-zinc-950 dark:border-zinc-800"
-                  />
-                </div>
-                {isSizeFilterSupported && sizeFilterOptions.length > 1 && (
-                  <div className="w-36 shrink-0">
-                    <SearchableSelect
-                      options={sizeFilterOptions}
-                      value={selectedSizeFilter}
-                      onValueChange={(val) => {
-                        setSelectedSizeFilter(val || 'ALL');
-                        setCurrentPage(1);
-                      }}
-                      placeholder="All Sizes"
-                      searchPlaceholder="Size..."
-                    />
+              const filterTokens: string[] = [];
+              if (hasDescFilter) {
+                filterTokens.push(chequeDescriptionFilter === '__EMPTY__' ? 'No Description' : chequeDescriptionFilter);
+              }
+              if (hasSizeFilter) {
+                filterTokens.push(`Size: ${selectedSizeFilter}`);
+              }
+              if (trimmedSearch) {
+                filterTokens.push(`"${trimmedSearch}"`);
+              }
+
+              const chequeFilteredAmount =
+                activeModule === 'cheques'
+                  ? filteredRows.reduce((acc: number, r: any) => acc + (Number(r.amount) || 0), 0)
+                  : 0;
+
+              return (
+                <div className="px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  {/* Left Group: Search Input + Section Inline Controls + Active Filter Pill & Single Clear */}
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="relative w-full sm:w-60 md:w-64 shrink-0">
+                      <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <Input
+                        placeholder={activeModule === 'product-shops' ? 'Search product, shop name, town, or #INV...' : 'Search records...'}
+                        value={searchQuery}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value);
+                          setCurrentPage(1);
+                        }}
+                        className="pl-9 h-9 text-xs dark:bg-zinc-950 dark:border-zinc-800"
+                      />
+                    </div>
+
+                    {isSizeFilterSupported && sizeFilterOptions.length > 1 && (
+                      <div className="w-36 shrink-0">
+                        <SearchableSelect
+                          options={sizeFilterOptions}
+                          value={selectedSizeFilter}
+                          onValueChange={(val) => {
+                            setSelectedSizeFilter(val || 'ALL');
+                            setCurrentPage(1);
+                          }}
+                          placeholder="All Sizes"
+                          searchPlaceholder="Size..."
+                        />
+                      </div>
+                    )}
+
+                    {activeModule === 'product-shops' && filteredProductGroups.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleToggleAllProductGroups}
+                        className="h-9 text-xs gap-1.5 rounded-xl shrink-0 cursor-pointer"
+                      >
+                        {areAllProductsCollapsed ? (
+                          <>
+                            <ChevronDown className="size-3.5" />
+                            <span>Expand All</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronUp className="size-3.5" />
+                            <span>Collapse All</span>
+                          </>
+                        )}
+                      </Button>
+                    )}
+
+                    {/* Inline Active Filter Summary Pill + Unified Single Clear Action */}
+                    {hasAnyTableFilter && (
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/70 max-w-full truncate">
+                          <span className="truncate">
+                            Filtered: {filterTokens.join(' + ')}
+                            {' • '}
+                            {activeModule === 'product-shops'
+                              ? `${filteredProductGroups.length} ${filteredProductGroups.length === 1 ? 'Product' : 'Products'}`
+                              : activeModule === 'cheques'
+                              ? `${filteredRows.length} ${filteredRows.length === 1 ? 'Cheque' : 'Cheques'} • ${formatRs(chequeFilteredAmount)}`
+                              : `${filteredRows.length} ${filteredRows.length === 1 ? 'item' : 'items'}`}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            if (activeModule === 'cheques') setChequeDescriptionFilter('ALL');
+                            if (isSizeFilterSupported) setSelectedSizeFilter('ALL');
+                            setCurrentPage(1);
+                          }}
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-xs font-semibold border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 dark:hover:border-rose-700 transition-colors cursor-pointer shrink-0"
+                          title="Clear active search and table filters"
+                        >
+                          <X className="size-3.5" />
+                          <span>Clear</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
-                {(searchQuery || (isSizeFilterSupported && selectedSizeFilter !== 'ALL')) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSelectedSizeFilter('ALL');
-                      setCurrentPage(1);
-                    }}
-                    className="h-9 text-xs"
-                  >
-                    Clear
-                  </Button>
-                )}
-                {activeModule === 'product-shops' && filteredProductGroups.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleToggleAllProductGroups}
-                    className="h-9 text-xs gap-1.5 rounded-xl shrink-0 cursor-pointer"
-                  >
-                    {areAllProductsCollapsed ? (
+
+                  {/* Right Group: Pagination Item Count */}
+                  <div className="shrink-0 flex items-center gap-2 ml-auto text-xs text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                    {activeModule === 'product-shops' ? (
                       <>
-                        <ChevronDown className="size-3.5" />
-                        <span>Expand All</span>
+                        Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredProductGroups.length > 0 ? productGroupsStartIndex + 1 : 0} – {Math.min(productGroupsStartIndex + PRODUCT_GROUPS_PAGE_SIZE, filteredProductGroups.length)}</span> of {filteredProductGroups.length} products
                       </>
                     ) : (
                       <>
-                        <ChevronUp className="size-3.5" />
-                        <span>Collapse All</span>
+                        Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredRows.length > 0 ? startIndex + 1 : 0} – {Math.min(startIndex + PAGE_SIZE, filteredRows.length)}</span> of {filteredRows.length} items
                       </>
                     )}
-                  </Button>
-                )}
-              </div>
-
-              <div className="text-xs text-slate-400">
-                {activeModule === 'product-shops' ? (
-                  <>
-                    Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredProductGroups.length > 0 ? productGroupsStartIndex + 1 : 0} – {Math.min(productGroupsStartIndex + PRODUCT_GROUPS_PAGE_SIZE, filteredProductGroups.length)}</span> of {filteredProductGroups.length} products
-                  </>
-                ) : (
-                  <>
-                    Showing <span className="font-semibold text-slate-700 dark:text-zinc-200">{filteredRows.length > 0 ? startIndex + 1 : 0} – {Math.min(startIndex + PAGE_SIZE, filteredRows.length)}</span> of {filteredRows.length} items
-                  </>
-                )}
-              </div>
-            </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {activeModule === 'product-shops' ? (
               <div className="p-3 sm:p-4 space-y-4 min-h-[360px]">
