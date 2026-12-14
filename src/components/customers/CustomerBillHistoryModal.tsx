@@ -593,6 +593,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
   const [editChequeDate, setEditChequeDate] = useState<string>('');
   const [editChequeStatus, setEditChequeStatus] = useState<string>('PENDING');
   const [editNote, setEditNote] = useState<string>('');
+  const [editSourceOrderId, setEditSourceOrderId] = useState<number | null>(null);
+  const [editTargetOrderId, setEditTargetOrderId] = useState<string>('');
   const [isSubmittingEdit, setIsSubmittingEdit] = useState<boolean>(false);
 
   // Void / Delete Payment State
@@ -808,8 +810,10 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
    * Bank Name, Town/Branch, and Maturity Date from explicit properties, reference strings,
    * or notes before opening the Adjust Payment Record modal.
    */
-  const handleInitiateEditPayment = (ph: PaymentHistoryItem) => {
+  const handleInitiateEditPayment = (ph: PaymentHistoryItem, sourceOrderId?: number) => {
     setEditingPayment(ph);
+    setEditSourceOrderId(sourceOrderId ?? null);
+    setEditTargetOrderId(sourceOrderId ? String(sourceOrderId) : '');
     setEditAmount(String(ph.amount));
 
     // Parse cheque metadata universally across all legacy and current formats
@@ -954,6 +958,11 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
         finalRef = `Cheque #${cNum}${combinedBankTown ? ` (${combinedBankTown})` : ''}`;
       }
 
+      const isReassigned =
+        Boolean(editSourceOrderId) &&
+        Boolean(editTargetOrderId) &&
+        Number(editTargetOrderId) !== editSourceOrderId;
+
       await put(`/payments/${editingPayment.id}`, {
         amount: num,
         method: editMethod,
@@ -965,9 +974,18 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
         chequeStatus: editMethod === 'CHEQUE' ? editChequeStatus : undefined,
         notes: editNote.trim() || undefined,
         type: 'customer',
+        ...(isReassigned ? { targetOrderId: Number(editTargetOrderId) } : {}),
       });
 
-      toast.success('Payment updated and invoice balances adjusted successfully!');
+      if (isReassigned) {
+        const srcInv = invoices.find((i) => i.id === editSourceOrderId);
+        const tgtInv = invoices.find((i) => i.id === Number(editTargetOrderId));
+        const srcLabel = srcInv?.invoiceNumber || `INV${editSourceOrderId}`;
+        const tgtLabel = tgtInv?.invoiceNumber || `INV${editTargetOrderId}`;
+        toast.success(`Return credit reassigned from #${srcLabel} to #${tgtLabel}`);
+      } else {
+        toast.success('Payment updated and invoice balances adjusted successfully!');
+      }
       setEditingPayment(null);
       await fetchCustomerInvoices();
       if (onPaymentSuccess) {
@@ -2042,7 +2060,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => handleInitiateEditPayment(p)}
+                                      onClick={() => handleInitiateEditPayment(p, inv.id)}
                                       className="h-6 px-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center gap-1 font-semibold text-[11px] cursor-pointer transition-colors"
                                       title="Edit / Adjust Payment Record"
                                     >
@@ -2363,7 +2381,10 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       {/* Edit Payment Dialog */}
       {editingPayment && (
         <Dialog open={!!editingPayment} onOpenChange={(open) => !open && setEditingPayment(null)}>
-          <DialogContent className="w-full max-w-md p-5 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 shadow-2xl">
+          <DialogContent
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            className="w-full max-w-md p-5 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 shadow-2xl"
+          >
             <DialogHeader>
               <DialogTitle className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Pencil className="size-4 text-blue-500" />
@@ -2375,6 +2396,48 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
             </DialogHeader>
 
             <form onSubmit={handleSaveEditPayment} className="space-y-3.5 py-2">
+              {(String(editingPayment.method || '').toUpperCase() === 'RETURN_CREDIT' ||
+                editMethod === 'RETURN_CREDIT') &&
+                editSourceOrderId && (
+                  <div className="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 space-y-1.5">
+                    <label className="text-xs font-bold text-indigo-800 dark:text-indigo-300 block">
+                      Applied Invoice (Reassign Return Credit)
+                    </label>
+                    <SearchableSelect
+                      options={invoices
+                        .filter((inv) => {
+                          const isCurr = inv.id === editSourceOrderId;
+                          const isCancelled = String(inv.status || '').toUpperCase() === 'CANCELLED';
+                          const isRet = Boolean((inv as any).isReturnBill) || Number(inv.totalAmount) < 0;
+                          const due = Math.max(0, Number(inv.totalAmount || 0) - Number(inv.paidAmount || 0));
+                          return isCurr || (!isCancelled && !isRet && due > 0.01);
+                        })
+                        .map((inv) => {
+                          const isCurr = inv.id === editSourceOrderId;
+                          const due = Math.max(0, Number(inv.totalAmount || 0) - Number(inv.paidAmount || 0));
+                          const dateStr = inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : '';
+                          const invLabel = inv.invoiceNumber || `INV${inv.id}`;
+                          return {
+                            value: String(inv.id),
+                            label: isCurr
+                              ? `#${invLabel} (Current) • ${dateStr} • Due: Rs. ${due.toLocaleString()}`
+                              : `#${invLabel} • ${dateStr} • Due: Rs. ${due.toLocaleString()}`,
+                            keywords: `${invLabel} INV${inv.id} ${inv.id} ${dateStr}`,
+                          };
+                        })}
+                      value={editTargetOrderId}
+                      onValueChange={(val) => setEditTargetOrderId(val)}
+                      placeholder="Select invoice..."
+                      searchPlaceholder="Search invoice #..."
+                      usePortal={true}
+                      side="bottom"
+                      className="h-9 py-0 text-xs flex items-center bg-white dark:bg-zinc-950"
+                    />
+                    <p className="text-[10.5px] text-indigo-700/80 dark:text-indigo-300/80 leading-snug">
+                      Moves this return credit to another unpaid invoice without modifying stock or total customer due.
+                    </p>
+                  </div>
+                )}
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300 block mb-1">
                   Payment Amount (Rs.) *
@@ -2397,7 +2460,11 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     Payment Method
                   </label>
                   <SearchableSelect
-                    options={PAYMENT_METHOD_OPTIONS}
+                    options={
+                      editMethod === 'RETURN_CREDIT'
+                        ? [...PAYMENT_METHOD_OPTIONS, { value: 'RETURN_CREDIT', label: 'Return Credit' }]
+                        : PAYMENT_METHOD_OPTIONS
+                    }
                     value={editMethod}
                     onValueChange={(val) => setEditMethod(val)}
                     placeholder="Select method..."

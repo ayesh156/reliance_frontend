@@ -227,6 +227,21 @@ export const QuickInvoicePage: React.FC = () => {
   const [showNoteInput, setShowNoteInput] = useState<boolean>(false);
   const [previousDue, setPreviousDue] = useState<number>(0);
 
+  // Dual-Mode Return Credit Allocation state (Auto FIFO vs Specific Target Invoice)
+  const [returnAllocationMode, setReturnAllocationMode] = useState<'FIFO' | 'SPECIFIC_INVOICE'>('FIFO');
+  const [returnTargetOrderId, setReturnTargetOrderId] = useState<string>('');
+  const [customerPendingInvoices, setCustomerPendingInvoices] = useState<
+    Array<{
+      id: number;
+      invoiceNumber: string;
+      date: string;
+      totalAmount: number;
+      paidAmount: number;
+      dueAmount: number;
+    }>
+  >([]);
+  const [loadingPendingInvoices, setLoadingPendingInvoices] = useState<boolean>(false);
+
   // Multi-method split payment & cheques modal states
   const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
   const [splitModalInitialMethod, setSplitModalInitialMethod] = useState<SplitMethod>('CASH');
@@ -1949,6 +1964,157 @@ export const QuickInvoicePage: React.FC = () => {
   const isReturnSettlement = isReturnBillMode || isNetCredit;
   const netCreditValue = isNetCredit ? Math.abs(total) : 0;
 
+  // Reset return credit allocation whenever customer changes or Return Bill mode is exited
+  useEffect(() => {
+    setReturnAllocationMode('FIFO');
+    setReturnTargetOrderId('');
+  }, [selectedCustomerId, isReturnBillMode]);
+
+  // Load unpaid/partial invoices for the selected customer when Return Credit allocation is active
+  useEffect(() => {
+    if (
+      !(isReturnBillMode || isNetCredit) ||
+      !selectedCustomerId ||
+      selectedCustomerId === 'walk-in' ||
+      paymentMethod !== 'CREDIT'
+    ) {
+      setCustomerPendingInvoices([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingPendingInvoices(true);
+    get<any[]>(`/orders/customers/${selectedCustomerId}/pending-invoices`)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : [];
+        setCustomerPendingInvoices(
+          list.map((o) => ({
+            id: Number(o.id),
+            invoiceNumber: o.invoiceNumber || o.invoiceNo || `INV${o.id}`,
+            date: o.date || (o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : ''),
+            totalAmount: Number(o.totalAmount || 0),
+            paidAmount: Number(o.paidAmount || 0),
+            dueAmount: Number(o.dueAmount ?? o.due ?? Math.max(0, Number(o.totalAmount || 0) - Number(o.paidAmount || 0))),
+          }))
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setCustomerPendingInvoices([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPendingInvoices(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isReturnBillMode, isNetCredit, selectedCustomerId, paymentMethod]);
+
+  /**
+   * Renders the Dual-Mode Return Credit Allocation card (Auto FIFO vs Specific Target Invoice)
+   * inside both Desktop sidebar and Mobile cart drawer when settling a Return Bill as CREDIT.
+   */
+  const renderReturnAllocationCard = () => {
+    if (
+      !isReturnSettlement ||
+      paymentMethod !== 'CREDIT' ||
+      !selectedCustomerId ||
+      selectedCustomerId === 'walk-in' ||
+      isEditing
+    ) {
+      return null;
+    }
+
+    const selectedTargetInv = customerPendingInvoices.find(
+      (inv) => String(inv.id) === String(returnTargetOrderId)
+    );
+    const returnCreditAmt = Math.abs(total);
+    const overflowAmt =
+      selectedTargetInv && returnCreditAmt > selectedTargetInv.dueAmount + 0.01
+        ? Math.round((returnCreditAmt - selectedTargetInv.dueAmount) * 100) / 100
+        : 0;
+
+    return (
+      <div className="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 space-y-2 animate-in fade-in duration-150">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1">
+            <RotateCcw className="size-3 shrink-0" />
+            Return Credit Allocation
+          </span>
+        </div>
+
+        {/* Segmented 2-Option Toggle */}
+        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-white/80 dark:bg-zinc-900 border border-indigo-200/80 dark:border-indigo-900">
+          <button
+            type="button"
+            onClick={() => {
+              setReturnAllocationMode('FIFO');
+              setReturnTargetOrderId('');
+            }}
+            className={`px-2 py-1.5 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer ${
+              returnAllocationMode === 'FIFO'
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            Auto (Oldest Bills First)
+          </button>
+          <button
+            type="button"
+            onClick={() => setReturnAllocationMode('SPECIFIC_INVOICE')}
+            className={`px-2 py-1.5 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer ${
+              returnAllocationMode === 'SPECIFIC_INVOICE'
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            Specific Invoice
+          </button>
+        </div>
+
+        {/* Specific Invoice Selector */}
+        {returnAllocationMode === 'SPECIFIC_INVOICE' && (
+          <div className="space-y-1.5">
+            {loadingPendingInvoices ? (
+              <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 py-1 flex items-center gap-1.5">
+                <Loader2 className="size-3 animate-spin" />
+                <span>Loading unpaid invoices...</span>
+              </div>
+            ) : customerPendingInvoices.length === 0 ? (
+              <div className="px-2 py-1.5 rounded-md bg-slate-100 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 text-[10.5px] text-slate-600 dark:text-zinc-400">
+                No unpaid invoices found — will adjust customer ledger balance.
+              </div>
+            ) : (
+              <>
+                <SearchableSelect
+                  options={customerPendingInvoices.map((inv) => ({
+                    value: String(inv.id),
+                    label: `#${inv.invoiceNumber} • ${inv.date} • Bill: Rs. ${inv.totalAmount.toLocaleString()} • Due: Rs. ${inv.dueAmount.toLocaleString()}`,
+                    keywords: `${inv.invoiceNumber} INV${inv.id} ${inv.id} ${inv.date} ${inv.dueAmount}`,
+                  }))}
+                  value={returnTargetOrderId}
+                  onValueChange={(val) => setReturnTargetOrderId(val)}
+                  placeholder="Select target invoice..."
+                  searchPlaceholder="Search invoice # (e.g. 252)..."
+                  usePortal={true}
+                  side="top"
+                  className="h-8 text-[11px] bg-white dark:bg-zinc-950"
+                />
+
+                {selectedTargetInv && overflowAmt > 0 && (
+                  <div className="px-2 py-1.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-800 dark:text-amber-300 text-[10px] font-medium leading-snug">
+                    Rs. {selectedTargetInv.dueAmount.toLocaleString()} will deduct from #{selectedTargetInv.invoiceNumber}; remaining Rs. {overflowAmt.toLocaleString()} will auto-deduct from oldest due bills.
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Smart default payment method for Return Bills:
   // Registered customer with outstanding balance > 0 defaults to CREDIT (settle due);
   // Walk-in or zero-balance customer defaults to CASH (direct cash refund).
@@ -2339,6 +2505,18 @@ export const QuickInvoicePage: React.FC = () => {
       return;
     }
 
+    if (
+      (isReturnBillMode || isNetCredit) &&
+      paymentMethod === 'CREDIT' &&
+      !isWalkIn &&
+      returnAllocationMode === 'SPECIFIC_INVOICE' &&
+      customerPendingInvoices.length > 0 &&
+      !returnTargetOrderId
+    ) {
+      toast.error('Please select a target invoice to deduct this return credit from, or switch to Auto (Oldest Bills First).');
+      return;
+    }
+
     if (!(isReturnBillMode || total < 0) && isWalkIn && (paymentMethod === 'CREDIT' || isUnderpaid)) {
       toast.error('Credit or partial payment is only allowed for registered customers. Please select or add a customer.');
       return;
@@ -2428,6 +2606,17 @@ export const QuickInvoicePage: React.FC = () => {
       const payload = {
         source: isRepUser ? 'POS_WHOLESALE' : (pricingMode === 'WHOLESALE' ? 'POS_WHOLESALE' : 'POS_RETAIL'),
         isReturnBill: isReturnBillMode || total < 0,
+        returnAllocationMode:
+          (isReturnBillMode || isNetCredit) && paymentMethod === 'CREDIT'
+            ? returnAllocationMode
+            : undefined,
+        returnTargetOrderId:
+          (isReturnBillMode || isNetCredit) &&
+          paymentMethod === 'CREDIT' &&
+          returnAllocationMode === 'SPECIFIC_INVOICE' &&
+          returnTargetOrderId
+            ? Number(returnTargetOrderId)
+            : null,
         customerId: !isWalkIn && selectedCust ? selectedCust.id : undefined,
         customerName: selectedCust ? selectedCust.name : 'Walk-in Customer',
         customerPhone: selectedCust ? selectedCust.phone : undefined,
@@ -2495,6 +2684,8 @@ export const QuickInvoicePage: React.FC = () => {
       const checkoutCartSnapshot = cart.map((i) => ({ ...i }));
 
       setCart([]);
+      setReturnAllocationMode('FIFO');
+      setReturnTargetOrderId('');
       setDiscountInput(0);
       setDiscountRawInput('');
       setClientGivenCash('');
@@ -3185,6 +3376,8 @@ export const QuickInvoicePage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setCart([]);
+      setReturnAllocationMode('FIFO');
+      setReturnTargetOrderId('');
                   if (isEditing) {
                     navigate('/system/quick-invoice');
                     setIsEditing(false);
@@ -4154,6 +4347,8 @@ export const QuickInvoicePage: React.FC = () => {
             </div>
             )}
           </div>
+
+          {renderReturnAllocationCard()}
         </div>
 
         {/* Zone 3: Bottom Sticky Action Bar (shrink-0 sticky bottom-0 bg-white dark:bg-zinc-900 border-t pt-2.5 pb-3 px-3 z-10 shadow-sm) */}
@@ -4297,6 +4492,8 @@ export const QuickInvoicePage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setCart([]);
+      setReturnAllocationMode('FIFO');
+      setReturnTargetOrderId('');
                       if (isEditing) {
                         navigate('/system/quick-invoice');
                         setIsEditing(false);
@@ -5278,6 +5475,8 @@ export const QuickInvoicePage: React.FC = () => {
                   netRepPayable={repCommissionData.netRepPayable}
                 />
               )}
+
+              {renderReturnAllocationCard()}
             </div>
           </div>
 
