@@ -12,7 +12,9 @@ import {
   buildPackBreakdown,
   distributeTotalAcrossSizes,
   sumSizeBreakdown,
+  sumSizeStocks,
   sortSizeLabels,
+  getUnsizedStock,
 } from '../../utils/sizeMatrix';
 
 export interface SizePackGroupedLine {
@@ -88,6 +90,15 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
     return Boolean(variant?.sizeStockJson && parseSizeStockJson(variant.sizeStockJson).length > 0);
   }, [variant]);
 
+  const sizedStock = useMemo(() => {
+    return hasExplicitSizeStock ? sumSizeStocks(sizeEntries) : 0;
+  }, [hasExplicitSizeStock, sizeEntries]);
+
+  const unsizedStock = useMemo(() => {
+    if (!variant || !hasExplicitSizeStock) return 0;
+    return getUnsizedStock(variant.stock, sizeEntries);
+  }, [variant, hasExplicitSizeStock, sizeEntries]);
+
   useEffect(() => {
     if (!isOpen || !variant) return;
     setCappedWarning(null);
@@ -110,15 +121,27 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
 
   /**
    * Applies a uniform per-size pack preset (Full Set = 5/size, Half Set = 3/size, 2/size, 1/size).
+   * In hybrid mode (`unsizedStock > 0`), allows drawing overflow from the shared unsized pool
+   * up to `variant.stock` total.
    */
   const handlePackPreset = (perSizeQty: number) => {
-    const res = buildPackBreakdown(sizeEntries, perSizeQty, isReturnMode || !hasExplicitSizeStock);
-    setQuantities(res.breakdown);
-    if (res.cappedSizes.length > 0) {
+    const allowHybridOverflow = isReturnMode || !hasExplicitSizeStock || unsizedStock > 0;
+    const res = buildPackBreakdown(sizeEntries, perSizeQty, allowHybridOverflow);
+    let nextBd = res.breakdown;
+    if (!isReturnMode && hasExplicitSizeStock && unsizedStock > 0 && variant && res.totalQty > variant.stock) {
+      const capped = distributeTotalAcrossSizes(
+        sizeEntries.map((e) => ({ ...e, stock: variant.stock })),
+        variant.stock,
+        false
+      );
+      nextBd = capped.breakdown;
+      setCappedWarning(`Capped at total available stock (${variant.stock} pcs)`);
+    } else if (res.cappedSizes.length > 0) {
       setCappedWarning(`Capped at available stock for size(s): ${res.cappedSizes.join(', ')}`);
     } else {
       setCappedWarning(null);
     }
+    setQuantities(nextBd);
   };
 
   /**
@@ -131,20 +154,48 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
       setCappedWarning(null);
       return;
     }
-    const res = distributeTotalAcrossSizes(sizeEntries, target, isReturnMode || !hasExplicitSizeStock);
+    const maxTotal = !isReturnMode && hasExplicitSizeStock && unsizedStock > 0 && variant
+      ? Math.min(target, variant.stock)
+      : target;
+    const res = distributeTotalAcrossSizes(
+      sizeEntries,
+      maxTotal,
+      isReturnMode || !hasExplicitSizeStock || unsizedStock > 0
+    );
     setQuantities(res.breakdown);
-    if (res.cappedSizes.length > 0) {
+    if (!isReturnMode && hasExplicitSizeStock && unsizedStock > 0 && variant && target > variant.stock) {
+      setCappedWarning(`Capped at total available stock (${variant.stock} pcs)`);
+    } else if (res.cappedSizes.length > 0) {
       setCappedWarning(`Size(s) ${res.cappedSizes.join(', ')} capped at available stock`);
     } else {
       setCappedWarning(null);
     }
   };
 
+  const getMaxAllowedForSize = (entry: SizeStockEntry, currentQuantities: SizeBreakdownMap): number => {
+    if (isReturnMode || !hasExplicitSizeStock) return Number.MAX_SAFE_INTEGER;
+    if (unsizedStock <= 0) return entry.stock;
+    // Hybrid mode: total overflow across all sizes cannot exceed unsizedStock
+    let overflowUsedByOthers = 0;
+    for (const other of sizeEntries) {
+      if (other.size === entry.size) continue;
+      const otherQty = Math.floor(Number(currentQuantities[other.size]) || 0);
+      overflowUsedByOthers += Math.max(0, otherQty - other.stock);
+    }
+    const remainingPool = Math.max(0, unsizedStock - overflowUsedByOthers);
+    return entry.stock + remainingPool;
+  };
+
   const updateSizeQty = (entry: SizeStockEntry, nextVal: number) => {
     let safe = Math.max(0, Math.floor(Number(nextVal) || 0));
-    if (!isReturnMode && hasExplicitSizeStock && safe > entry.stock) {
-      safe = entry.stock;
-      setCappedWarning(`Size ${entry.size} capped at ${entry.stock} (max available)`);
+    const maxForEntry = getMaxAllowedForSize(entry, quantities);
+    if (!isReturnMode && hasExplicitSizeStock && safe > maxForEntry) {
+      safe = maxForEntry;
+      setCappedWarning(
+        unsizedStock > 0
+          ? `Size ${entry.size} capped at ${maxForEntry} (Sized + remaining Unsized pool)`
+          : `Size ${entry.size} capped at ${entry.stock} (max available)`
+      );
     } else {
       setCappedWarning(null);
     }
@@ -275,7 +326,11 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                 {priceTier}
               </span>
               <span className="font-mono font-semibold text-slate-700 dark:text-zinc-300">
-                • {isReturnMode ? 'Unlimited Return Qty' : `Stock: ${variant.stock}`}
+                • {isReturnMode
+                  ? 'Unlimited Return Qty'
+                  : unsizedStock > 0
+                  ? `Sized: ${sizedStock} • General/Unsized: ${unsizedStock} • Total: ${variant.stock}`
+                  : `Stock: ${variant.stock}`}
               </span>
             </div>
           </div>
@@ -392,7 +447,8 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                 priceTier
               );
               const isCustomPrice = effectivePrice !== baseVariantPrice;
-              const isOutOfStock = !isReturnMode && hasExplicitSizeStock && entry.stock <= 0;
+              const maxAllowed = getMaxAllowedForSize(entry, quantities);
+              const isOutOfStock = !isReturnMode && hasExplicitSizeStock && unsizedStock === 0 && entry.stock <= 0;
 
               return (
                 <div
@@ -446,7 +502,7 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                     <Input
                       type="number"
                       min={0}
-                      max={!isReturnMode && hasExplicitSizeStock ? entry.stock : undefined}
+                      max={!isReturnMode && hasExplicitSizeStock ? maxAllowed : undefined}
                       value={qty === 0 ? '' : qty}
                       onChange={(e) => {
                         const raw = e.target.value;
@@ -458,7 +514,7 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                     <button
                       type="button"
                       onClick={() => updateSizeQty(entry, qty + 1)}
-                      disabled={isOutOfStock || (!isReturnMode && hasExplicitSizeStock && qty >= entry.stock)}
+                      disabled={isOutOfStock || (!isReturnMode && hasExplicitSizeStock && qty >= maxAllowed)}
                       className="min-w-[36px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
                     >
                       <Plus className="size-3.5" />

@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { exportToXlsx } from './excelExport';
+import { formatSizeBreakdownCompact, parseSizeBreakdownJson } from './sizeMatrix';
 import {
   loadLogoAsDataUrl,
   drawStandardReportHeader,
@@ -739,7 +740,19 @@ export function getProductionStageConfig(stageFilter?: string): {
     header: 'Garment / Style',
     pdfHeader: 'GARMENT / STYLE',
     pdfWidth: 113.28,
-    getValue: (r) => r.productName || 'Garment',
+    getValue: (r) => {
+      const base = r.productName || 'Garment';
+      const tps = Array.isArray(r.targetProducts) ? r.targetProducts : [];
+      const agg: Record<string, number> = {};
+      for (const tp of tps) {
+        const bd = parseSizeBreakdownJson(tp?.sizeBreakdown);
+        for (const [sz, q] of Object.entries(bd)) {
+          agg[sz] = (agg[sz] || 0) + q;
+        }
+      }
+      const compact = formatSizeBreakdownCompact(agg);
+      return compact ? `${base}\nSizes: ${compact}` : base;
+    },
   };
 
   const colStatus: ProductionStageColumnDef = {

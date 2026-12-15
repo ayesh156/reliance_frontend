@@ -11,8 +11,11 @@ import {
   type SizeBreakdownMap,
   parseSizeBreakdownJson,
   sumSizeBreakdown,
-  sortSizeLabels,
+  computeRemainingSizeBreakdown,
+  distributeProportionalSizes,
 } from '../utils/sizeMatrix';
+import { SizeBreakdownBadges } from '../components/production/SizeBreakdownBadges';
+import { SizeStockSyncGrid } from '../components/production/SizeStockSyncGrid';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
@@ -204,6 +207,7 @@ export interface ParsedWashBatchProduct {
   productName: string;
   sku?: string;
   sizeBreakdown?: SizeBreakdownMap | null;
+  syncedSizeBreakdown?: SizeBreakdownMap | null;
   barcode?: string;
   totalSent: number;
   alreadyWashed: number;
@@ -243,6 +247,9 @@ export const getBatchProducts = (b: WashBatchItem | null): ParsedWashBatchProduc
         imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
         sizeBreakdown: Object.keys(parseSizeBreakdownJson(tp.sizeBreakdown)).length > 0
           ? parseSizeBreakdownJson(tp.sizeBreakdown)
+          : null,
+        syncedSizeBreakdown: Object.keys(parseSizeBreakdownJson(tp.syncedSizeBreakdown)).length > 0
+          ? parseSizeBreakdownJson(tp.syncedSizeBreakdown)
           : null,
       });
     });
@@ -563,7 +570,13 @@ export const WashPage: React.FC = () => {
     const initialBds: Record<number, SizeBreakdownMap> = {};
     prods.forEach((p: any, idx) => {
       initialQtys[idx] = '';
-      if (p.sizeBreakdown && Object.keys(p.sizeBreakdown).length > 0) {
+      const remSizes = p.sizeBreakdown
+        ? computeRemainingSizeBreakdown(p.sizeBreakdown, p.syncedSizeBreakdown)
+        : {};
+      if (Object.keys(remSizes).length > 0) {
+        initialBds[idx] = remSizes;
+        initialQtys[idx] = Math.min(p.remaining, sumSizeBreakdown(remSizes));
+      } else if (p.sizeBreakdown && Object.keys(p.sizeBreakdown).length > 0) {
         initialBds[idx] = { ...p.sizeBreakdown };
       }
     });
@@ -1130,6 +1143,7 @@ export const WashPage: React.FC = () => {
                                     SKU: {p.sku}
                                   </span>
                                 )}
+                                <SizeBreakdownBadges sizeBreakdown={p.sizeBreakdown} compact />
                               </div>
                             </div>
                           ))}
@@ -1302,6 +1316,7 @@ export const WashPage: React.FC = () => {
                             <span className="text-slate-300">·</span>
                             <span className="text-[10px] text-amber-600 font-bold">Rem: {p.remaining}</span>
                           </div>
+                          <SizeBreakdownBadges sizeBreakdown={p.sizeBreakdown} compact />
                         </div>
                       </div>
                     ))}
@@ -1609,10 +1624,19 @@ export const WashPage: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        const remSizes = p.sizeBreakdown
+                                          ? computeRemainingSizeBreakdown(p.sizeBreakdown, p.syncedSizeBreakdown)
+                                          : {};
                                         setWashProductQuantities((prev) => ({
                                           ...prev,
                                           [idx]: p.remaining,
                                         }));
+                                        if (Object.keys(remSizes).length > 0) {
+                                          const dist = sumSizeBreakdown(remSizes) === p.remaining
+                                            ? remSizes
+                                            : distributeProportionalSizes(remSizes, p.remaining);
+                                          setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: dist }));
+                                        }
                                       }}
                                       className="text-[10px] text-cyan-600 hover:text-cyan-700 font-semibold underline cursor-pointer"
                                     >
@@ -1639,6 +1663,14 @@ export const WashPage: React.FC = () => {
                                           ...prev,
                                           [idx]: val,
                                         }));
+                                        if (typeof val === 'number' && p.sizeBreakdown && Object.keys(p.sizeBreakdown).length > 0) {
+                                          const remSizes = computeRemainingSizeBreakdown(p.sizeBreakdown, p.syncedSizeBreakdown);
+                                          const baseForDist = Object.keys(remSizes).length > 0 ? remSizes : p.sizeBreakdown;
+                                          const dist = distributeProportionalSizes(baseForDist, val);
+                                          setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: dist }));
+                                        } else if (val === '') {
+                                          setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: {} }));
+                                        }
                                       }}
                                       placeholder="0"
                                       className="h-8 text-xs text-right font-mono font-bold text-cyan-700 dark:text-cyan-300 rounded-xl bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
@@ -1646,33 +1678,36 @@ export const WashPage: React.FC = () => {
                                   </div>
                                 )}
                               </div>
-                              {p.remaining > 0 && washSizeBreakdowns[idx] && Object.keys(washSizeBreakdowns[idx]).length > 0 && (
-                                <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/60 space-y-1.5">
-                                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                                    Per-Size Stock Addition (Updates ProductVariant.sizeStockJson):
-                                  </div>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {sortSizeLabels(Object.keys(washSizeBreakdowns[idx])).map((sz) => (
-                                      <div key={sz} className="flex items-center gap-1 bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-lg px-1.5 py-0.5">
-                                        <span className="font-mono text-[10px] font-bold text-slate-600 dark:text-zinc-300">{sz}:</span>
-                                        <input
-                                          type="number"
-                                          min={0}
-                                          value={washSizeBreakdowns[idx][sz] ?? 0}
-                                          onChange={(e) => {
-                                            const val = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                            const nextBd = { ...washSizeBreakdowns[idx], [sz]: val };
-                                            setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: nextBd }));
-                                            const totalSum = Math.min(p.remaining, sumSizeBreakdown(nextBd));
-                                            setWashProductQuantities((prev) => ({ ...prev, [idx]: totalSum }));
-                                          }}
-                                          className="w-11 h-6 text-center font-mono text-[11px] font-bold bg-transparent text-cyan-700 dark:text-cyan-300 focus:outline-none"
-                                        />
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
+                              {p.remaining > 0 && (() => {
+                                const prodObj = productsList.find((pr: any) => pr.id === p.productId);
+                                const matchedVar = p.variantId
+                                  ? prodObj?.variants?.find((v: any) => v.id === p.variantId)
+                                  : prodObj?.variants?.[0];
+                                const remSizes = p.sizeBreakdown
+                                  ? computeRemainingSizeBreakdown(p.sizeBreakdown, p.syncedSizeBreakdown)
+                                  : null;
+                                const hasSizes =
+                                  (washSizeBreakdowns[idx] && Object.keys(washSizeBreakdowns[idx]).length > 0) ||
+                                  (p.sizeBreakdown && Object.keys(p.sizeBreakdown).length > 0) ||
+                                  Boolean(matchedVar?.sizeStockJson || matchedVar?.size);
+                                if (!hasSizes) return null;
+                                return (
+                                  <SizeStockSyncGrid
+                                    variant={matchedVar}
+                                    cutSizeBreakdown={p.sizeBreakdown}
+                                    remainingSizeBreakdown={remSizes}
+                                    value={washSizeBreakdowns[idx] || {}}
+                                    accent="cyan"
+                                    onChange={(nextBd, totalSum) => {
+                                      setWashSizeBreakdowns((prev) => ({ ...prev, [idx]: nextBd }));
+                                      setWashProductQuantities((prev) => ({
+                                        ...prev,
+                                        [idx]: Math.min(p.remaining, totalSum),
+                                      }));
+                                    }}
+                                  />
+                                );
+                              })()}
                             </div>
                           );
                         })}

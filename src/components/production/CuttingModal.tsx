@@ -22,6 +22,8 @@ import {
 } from '../../lib/utils';
 import { get, post, put } from '../../lib/api';
 import { toast } from 'react-toastify';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
+import { SizeCutMatrixInput } from './SizeCutMatrixInput';
 import {
   Scissors,
   Plus,
@@ -50,6 +52,8 @@ export interface TargetProductRow {
   variantId?: string;
   cutQty?: number | '';
   plannedQty?: number | '';
+  sizeBreakdown?: SizeBreakdownMap;
+  syncedSizeBreakdown?: SizeBreakdownMap;
 }
 
 export interface CuttingModalProps {
@@ -305,6 +309,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
               productId: String(tp.productId || tp.id || ''),
               variantId: tp.variantId ? String(tp.variantId) : '',
               cutQty: tp.cutQty !== undefined && tp.cutQty !== null ? tp.cutQty : (tp.plannedQty ?? ''),
+              sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
+              syncedSizeBreakdown: parseSizeBreakdownJson(tp.syncedSizeBreakdown),
             }))
           );
         } else if (editingOrder.productId) {
@@ -591,6 +597,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
           const prod = localProductsList.find((p) => p.id === Number(tp.productId));
           const firstVariant = prod?.variants?.[0];
           const cutPieces = Number(tp.cutQty) || 0;
+          const cleanedBd = parseSizeBreakdownJson(tp.sizeBreakdown);
+          const hasBd = Object.keys(cleanedBd).length > 0;
           return {
             productId: Number(tp.productId),
             variantId: tp.variantId ? Number(tp.variantId) : (firstVariant?.id || null),
@@ -604,6 +612,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
             lineSentQty: 0,
             sentToWashQty: 0,
             washedQty: 0,
+            ...(hasBd ? { sizeBreakdown: cleanedBd, syncedSizeBreakdown: tp.syncedSizeBreakdown || {} } : {}),
           };
         });
 
@@ -1058,6 +1067,34 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           />
                         </div>
                       </div>
+
+                      {/* Size-Wise Cut Quantities Matrix */}
+                      {(() => {
+                        const prod = localProductsList.find((p) => p.id === Number(prodRow.productId));
+                        const matchedVar = prodRow.variantId
+                          ? prod?.variants?.find((v: any) => String(v.id) === String(prodRow.variantId))
+                          : prod?.variants?.[0];
+                        if (!matchedVar) return null;
+                        return (
+                          <SizeCutMatrixInput
+                            variant={matchedVar}
+                            value={prodRow.sizeBreakdown}
+                            onChange={(nextMap, sum) => {
+                              setTargetProducts((prev) => {
+                                const next = [...prev];
+                                if (next[pIdx]) {
+                                  next[pIdx] = {
+                                    ...next[pIdx],
+                                    sizeBreakdown: nextMap,
+                                    ...(sum > 0 ? { cutQty: sum } : {}),
+                                  };
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
                   );
                 })}

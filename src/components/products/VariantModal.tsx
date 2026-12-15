@@ -15,6 +15,7 @@ import {
   serializeSizeStockJson,
   sumSizeStocks,
   sortSizeLabels,
+  getUnsizedStock,
 } from '../../utils/sizeMatrix';
 
 interface VariantModalProps {
@@ -52,6 +53,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
 
   // Size-Wise Stock & Per-Size Dynamic Pricing Matrix state
   const [sizeEntries, setSizeEntries] = useState<SizeStockEntry[]>([]);
+  const [unsizedStock, setUnsizedStock] = useState<number>(0);
   const [sizeStep, setSizeStep] = useState<number>(2);
   const [showPerSizePrices, setShowPerSizePrices] = useState<boolean>(false);
   const [rangeFrom, setRangeFrom] = useState<string>('28');
@@ -66,7 +68,10 @@ export const VariantModal: React.FC<VariantModalProps> = ({
       setStockError(null);
       setUrlInput('');
       const parsedEntries = parseSizeStockJson(variant.sizeStockJson);
+      const totalVariantStock = Math.max(0, parseInt(String(variant.stock || 0), 10) || 0);
+      const computedUnsized = parsedEntries.length > 0 ? getUnsizedStock(totalVariantStock, parsedEntries) : 0;
       setSizeEntries(parsedEntries);
+      setUnsizedStock(computedUnsized);
       setSizeStep(variant.sizeStep && variant.sizeStep >= 1 ? variant.sizeStep : 2);
       setShowPerSizePrices(
         parsedEntries.some(
@@ -94,9 +99,8 @@ export const VariantModal: React.FC<VariantModalProps> = ({
         wholesalePrice: sanitizePrice(variant.wholesalePrice),
         retailPrice: sanitizePrice(variant.retailPrice),
         comparePrice: variant.comparePrice ? sanitizePrice(variant.comparePrice) : 0,
-        stock: parsedEntries.length > 0
-          ? sumSizeStocks(parsedEntries)
-          : Math.max(0, parseInt(String(variant.stock || 0), 10) || 0),
+        stock: totalVariantStock,
+        unsizedStock: computedUnsized,
         sizeStockJson: variant.sizeStockJson || null,
         sizeStep: variant.sizeStep || 2,
       });
@@ -122,19 +126,39 @@ export const VariantModal: React.FC<VariantModalProps> = ({
   };
 
   /**
-   * Synchronizes `sizeEntries` with `formData.stock` and `formData.sizeStockJson`
-   * so total variant stock always equals the sum of per-size stocks.
+   * Synchronizes `sizeEntries` and `unsizedStock` with `formData.stock` and `formData.sizeStockJson`
+   * so total variant stock always equals `sumSizeStocks(sizeEntries) + unsizedStock`.
    */
-  const syncSizeEntries = (nextEntries: SizeStockEntry[]) => {
+  const syncSizeEntries = (nextEntries: SizeStockEntry[], nextUnsizedOverride?: number) => {
     setSizeEntries(nextEntries);
-    const total = sumSizeStocks(nextEntries);
+    const activeUnsized = nextUnsizedOverride !== undefined ? Math.max(0, nextUnsizedOverride) : unsizedStock;
+    const total = sumSizeStocks(nextEntries) + activeUnsized;
     const serialized = serializeSizeStockJson(nextEntries);
     setFormData(prev => (prev ? {
       ...prev,
       stock: nextEntries.length > 0 ? total : prev.stock,
+      unsizedStock: activeUnsized,
       sizeStockJson: serialized,
       sizeStep,
     } : null));
+  };
+
+  /**
+   * Explicit manual action: splits current `unsizedStock` evenly into `sizeEntries`
+   * ONLY when the user clicks "Split into Sizes".
+   */
+  const handleSplitUnsizedIntoSizes = () => {
+    if (sizeEntries.length === 0 || unsizedStock <= 0) return;
+    const total = unsizedStock;
+    const base = Math.floor(total / sizeEntries.length);
+    let rem = total % sizeEntries.length;
+    const next = sizeEntries.map((e) => {
+      const add = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      return { ...e, stock: e.stock + add };
+    });
+    setUnsizedStock(0);
+    syncSizeEntries(next, 0);
   };
 
   /**
@@ -564,10 +588,51 @@ export const VariantModal: React.FC<VariantModalProps> = ({
                 </div>
                 {sizeEntries.length > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
-                    Total: {sumSizeStocks(sizeEntries)} pcs across {sizeEntries.length} sizes
+                    {unsizedStock > 0
+                      ? `Total: ${sumSizeStocks(sizeEntries) + unsizedStock} pcs (${sumSizeStocks(sizeEntries)} Sized + ${unsizedStock} Unsized)`
+                      : `Total: ${sumSizeStocks(sizeEntries)} pcs across ${sizeEntries.length} sizes`}
                   </span>
                 )}
               </div>
+
+              {/* General / Unsized Stock (Legacy Bulk) Banner — editable & separate from size-tracked stock */}
+              {sizeEntries.length > 0 && unsizedStock > 0 && (
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50">
+                  <div className="space-y-0.5">
+                    <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                      General / Unsized Stock (Legacy Bulk)
+                    </div>
+                    <p className="text-[10px] text-amber-700/90 dark:text-amber-300/80">
+                      Existing stock not yet counted by size — kept separate from size-tracked stock
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1 bg-white dark:bg-zinc-950 border border-amber-300 dark:border-amber-800 rounded-md px-2 py-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400">Qty:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={unsizedStock}
+                        onChange={(e) => {
+                          const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                          setUnsizedStock(val);
+                          syncSizeEntries(sizeEntries, val);
+                        }}
+                        className="w-16 h-6 text-center font-mono text-xs font-bold bg-transparent text-amber-700 dark:text-amber-300 focus:outline-none"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleSplitUnsizedIntoSizes}
+                      className="h-7 text-[10px] font-bold border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
+                    >
+                      Split into Sizes
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {/* Legacy one-click split button when variant has a range size (e.g. 28-36) but sizeStockJson is not yet initialized */}
               {sizeEntries.length === 0 && expandSizeRange(formData.size, sizeStep).length > 1 && (
@@ -879,7 +944,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
 
                     const hasSizeMatrix = sizeEntries.length > 0;
                     const baseStock = hasSizeMatrix
-                      ? sumSizeStocks(sizeEntries)
+                      ? sumSizeStocks(sizeEntries) + unsizedStock
                       : (formData.stock !== undefined && formData.stock !== null && !isNaN(Number(formData.stock)) ? Math.max(0, Number(formData.stock)) : 0);
                     const stockCalc = !hasSizeMatrix && stockAdjustment.trim() ? calculateAdjustedStock(baseStock, stockAdjustment) : { finalStock: baseStock, isValid: true };
                     if (!stockCalc.isValid) {
@@ -898,6 +963,7 @@ export const VariantModal: React.FC<VariantModalProps> = ({
                       retailPrice: sanitizePrice(formData.retailPrice),
                       comparePrice: formData.comparePrice ? sanitizePrice(formData.comparePrice) : 0,
                       stock: Math.max(0, Number(stockCalc.finalStock) || 0),
+                      unsizedStock: hasSizeMatrix ? unsizedStock : undefined,
                       sizeStockJson: hasSizeMatrix ? serializeSizeStockJson(sizeEntries) : null,
                       sizeStep,
                     };

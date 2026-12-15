@@ -384,3 +384,142 @@ export function resolveColorHex(colorName?: string | null): string {
   if (c.includes('pink') || c.includes('rose')) return '#ec4899';
   return '#a1a1aa';
 }
+
+/**
+ * Computes remaining unsynced per-size quantities:
+ * `remaining[sz] = Math.max(0, (cut[sz] || 0) - (synced[sz] || 0))`.
+ */
+export function computeRemainingSizeBreakdown(
+  cutBreakdown?: SizeBreakdownMap | null,
+  syncedBreakdown?: SizeBreakdownMap | null
+): SizeBreakdownMap {
+  const cut = parseSizeBreakdownJson(cutBreakdown);
+  const synced = parseSizeBreakdownJson(syncedBreakdown);
+  const out: SizeBreakdownMap = {};
+  for (const sz of sortSizeLabels(Object.keys(cut))) {
+    const rem = Math.max(0, (cut[sz] || 0) - (synced[sz] || 0));
+    if (rem > 0) {
+      out[sz] = rem;
+    }
+  }
+  return out;
+}
+
+/**
+ * Proportionally distributes `targetQty` across `remainingSizes` using
+ * largest-remainder integer rounding so the resulting sum equals `targetQty` exactly.
+ */
+export function distributeProportionalSizes(
+  remainingSizes: SizeBreakdownMap,
+  targetQty: number
+): SizeBreakdownMap {
+  const totalTarget = Math.max(0, Math.floor(Number(targetQty) || 0));
+  const keys = sortSizeLabels(Object.keys(remainingSizes)).filter((k) => (remainingSizes[k] || 0) > 0);
+  if (totalTarget === 0 || keys.length === 0) return {};
+
+  const totalRemaining = keys.reduce((s, k) => s + (remainingSizes[k] || 0), 0);
+  if (totalRemaining <= 0) return {};
+
+  const exactShares = keys.map((sz) => {
+    const exact = (totalTarget * (remainingSizes[sz] || 0)) / totalRemaining;
+    const floored = Math.floor(exact);
+    return { sz, floored, remainder: exact - floored };
+  });
+
+  const allocated = exactShares.reduce((s, x) => s + x.floored, 0);
+  let leftover = totalTarget - allocated;
+
+  const byRemainder = [...exactShares].sort((a, b) => b.remainder - a.remainder);
+  for (let i = 0; i < byRemainder.length && leftover > 0; i++) {
+    byRemainder[i].floored += 1;
+    leftover -= 1;
+  }
+
+  const out: SizeBreakdownMap = {};
+  for (const item of exactShares) {
+    if (item.floored > 0) {
+      out[item.sz] = item.floored;
+    }
+  }
+  return out;
+}
+
+/**
+ * Evenly splits a total piece count across an ordered list of size labels.
+ */
+export function splitTotalAcrossSizes(sizes: string[], targetTotal: number): SizeBreakdownMap {
+  const total = Math.max(0, Math.floor(Number(targetTotal) || 0));
+  if (total === 0 || sizes.length === 0) return {};
+  const base = Math.floor(total / sizes.length);
+  let rem = total % sizes.length;
+  const out: SizeBreakdownMap = {};
+  for (const sz of sizes) {
+    const qty = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem--;
+    if (qty > 0) out[sz] = qty;
+  }
+  return out;
+}
+
+/**
+ * Computes the General / Unsized bulk stock on a ProductVariant:
+ * `unsizedStock = Math.max(0, Math.round(Number(totalStock || 0)) - sumSizeStocks(entries))`.
+ */
+export function getUnsizedStock(totalStock: number, entries: SizeStockEntry[]): number {
+  return Math.max(0, Math.round(Number(totalStock || 0)) - sumSizeStocks(entries));
+}
+
+/**
+ * Merges incoming size-tracked stock into `existingEntries` WITHOUT ever auto-distributing
+ * existing unsized bulk stock into fake per-size numbers.
+ */
+export function mergeIncomingSizeStock(
+  existingEntries: SizeStockEntry[],
+  incomingBreakdown: SizeBreakdownMap,
+  sizeLabel?: string | null,
+  sizeStep = 2
+): SizeStockEntry[] {
+  const cleanedIncoming = parseSizeBreakdownJson(incomingBreakdown);
+  const incomingKeys = Object.keys(cleanedIncoming);
+  if (incomingKeys.length === 0) {
+    return existingEntries.map((e) => ({ ...e }));
+  }
+
+  let next: SizeStockEntry[];
+  if (existingEntries.length > 0) {
+    next = existingEntries.map((e) => ({ ...e }));
+  } else {
+    const baseSizes = expandSizeRange(sizeLabel, sizeStep);
+    const allInitSizes = sortSizeLabels(Array.from(new Set([...baseSizes, ...incomingKeys])));
+    next = allInitSizes.map((sz) => ({
+      size: sz,
+      stock: 0,
+      wholesalePrice: null,
+      retailPrice: null,
+      costPrice: null,
+    }));
+  }
+
+  const bySize = new Map(next.map((e) => [e.size, e]));
+  for (const sz of incomingKeys) {
+    const add = cleanedIncoming[sz] || 0;
+    if (add <= 0) continue;
+    const target = bySize.get(sz);
+    if (target) {
+      target.stock += add;
+    } else {
+      const created: SizeStockEntry = {
+        size: sz,
+        stock: add,
+        wholesalePrice: null,
+        retailPrice: null,
+        costPrice: null,
+      };
+      next.push(created);
+      bySize.set(sz, created);
+    }
+  }
+
+  const orderedSizes = sortSizeLabels(next.map((e) => e.size));
+  return orderedSizes.map((sz) => bySize.get(sz)!);
+}

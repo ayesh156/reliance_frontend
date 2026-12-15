@@ -13,6 +13,14 @@ import { getProductImageUrl } from '../../lib/utils';
 import { post } from '../../lib/api';
 import { toast } from 'react-toastify';
 import {
+  type SizeBreakdownMap,
+  parseSizeBreakdownJson,
+  computeRemainingSizeBreakdown,
+  distributeProportionalSizes,
+  sumSizeBreakdown,
+} from '../../utils/sizeMatrix';
+import { SizeStockSyncGrid } from './SizeStockSyncGrid';
+import {
   Sparkles,
   Shirt,
   CheckCircle2,
@@ -40,6 +48,9 @@ interface FinalizeProductLine {
   plannedQty: number;
   completedQty: number | '';
   imageUrl?: string | null;
+  cutSizeBreakdown?: SizeBreakdownMap | null;
+  remainingSizeBreakdown?: SizeBreakdownMap | null;
+  sizeBreakdown?: SizeBreakdownMap;
 }
 
 export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
@@ -81,6 +92,16 @@ export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
           const matchedProd = productsList.find((p) => p.id === pId);
           const rawImg = matchedProd?.images?.[0]?.imageUrl || tp.imageUrl;
           const defaultQty = Number(tp.plannedQty) || Number(tp.sentToWashQty) || 1;
+          const cutBd = parseSizeBreakdownJson(tp.sizeBreakdown);
+          const syncedBd = parseSizeBreakdownJson(tp.syncedSizeBreakdown);
+          const remBd = Object.keys(cutBd).length > 0
+            ? computeRemainingSizeBreakdown(cutBd, syncedBd)
+            : {};
+          const remSum = sumSizeBreakdown(remBd);
+          const initialQty = remSum > 0 ? remSum : defaultQty;
+          const initialSizeBd = Object.keys(remBd).length > 0
+            ? (remSum === initialQty ? remBd : distributeProportionalSizes(remBd, initialQty))
+            : {};
 
           lines.push({
             productId: pId,
@@ -89,8 +110,11 @@ export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
             sku: tp.sku || '',
             barcode: tp.barcode || '',
             plannedQty: defaultQty,
-            completedQty: defaultQty,
+            completedQty: initialQty,
             imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+            cutSizeBreakdown: Object.keys(cutBd).length > 0 ? cutBd : null,
+            remainingSizeBreakdown: Object.keys(remBd).length > 0 ? remBd : null,
+            sizeBreakdown: initialSizeBd,
           });
         }
       });
@@ -153,12 +177,24 @@ export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
   const handleQtyChange = (idx: number, val: string) => {
     setProductLines((prev) => {
       const copy = [...prev];
+      const line = { ...copy[idx] };
       if (val === '') {
-        copy[idx].completedQty = '';
+        line.completedQty = '';
+        line.sizeBreakdown = {};
       } else {
         const num = parseInt(val, 10);
-        copy[idx].completedQty = isNaN(num) ? '' : num;
+        const safeNum = isNaN(num) ? '' : Math.max(0, num);
+        line.completedQty = safeNum;
+        if (typeof safeNum === 'number' && safeNum > 0) {
+          const base = line.remainingSizeBreakdown || line.cutSizeBreakdown;
+          if (base && Object.keys(base).length > 0) {
+            line.sizeBreakdown = distributeProportionalSizes(base, safeNum);
+          }
+        } else {
+          line.sizeBreakdown = {};
+        }
       }
+      copy[idx] = line;
       return copy;
     });
   };
@@ -175,11 +211,15 @@ export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
 
     const items = productLines
       .filter((l) => typeof l.completedQty === 'number' && l.completedQty > 0)
-      .map((l) => ({
-        productId: Number(l.productId),
-        variantId: l.variantId ? Number(l.variantId) : null,
-        quantity: Number(l.completedQty),
-      }));
+      .map((l) => {
+        const cleanedBd = parseSizeBreakdownJson(l.sizeBreakdown);
+        return {
+          productId: Number(l.productId),
+          variantId: l.variantId ? Number(l.variantId) : null,
+          quantity: Number(l.completedQty),
+          ...(Object.keys(cleanedBd).length > 0 ? { sizeBreakdown: cleanedBd } : {}),
+        };
+      });
 
     if (items.length === 0) {
       toast.error('Please enter completed garments quantity for at least one target product.');
@@ -253,50 +293,84 @@ export const FinalizeBatchModal: React.FC<FinalizeBatchModalProps> = ({
             productLines.map((line, idx) => (
               <div
                 key={idx}
-                className="p-3.5 bg-slate-50/70 dark:bg-zinc-900/50 rounded-xl border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3 shadow-2xs"
+                className="p-3.5 bg-slate-50/70 dark:bg-zinc-900/50 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  {line.imageUrl ? (
-                    <img
-                      src={line.imageUrl}
-                      alt={line.productName}
-                      className="size-11 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
-                    />
-                  ) : (
-                    <div className="size-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
-                      <Shirt className="size-5" />
-                    </div>
-                  )}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {line.imageUrl ? (
+                      <img
+                        src={line.imageUrl}
+                        alt={line.productName}
+                        className="size-11 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="size-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
+                        <Shirt className="size-5" />
+                      </div>
+                    )}
 
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {line.productName}
-                    </h4>
-                    <p className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono truncate">
-                      {line.sku ? `SKU: ${line.sku}` : ''}
-                      {line.barcode ? ` · Barcode: ${line.barcode}` : ''}
-                    </p>
-                    <span className="text-[10px] text-slate-400 font-medium">
-                      Initially planned: {line.plannedQty} pcs
-                    </span>
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {line.productName}
+                      </h4>
+                      <p className="text-[10px] text-slate-500 dark:text-zinc-400 font-mono truncate">
+                        {line.sku ? `SKU: ${line.sku}` : ''}
+                        {line.barcode ? ` · Barcode: ${line.barcode}` : ''}
+                      </p>
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        Initially planned: {line.plannedQty} pcs
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="w-36 shrink-0 space-y-1">
+                    <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wider block text-right">
+                      Completed Pcs <span className="text-rose-500">*</span>
+                    </label>
+                    <Input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      value={line.completedQty}
+                      onChange={(e) => handleQtyChange(idx, e.target.value)}
+                      placeholder="Completed pcs"
+                      className="h-8 text-xs font-mono font-bold text-right text-emerald-700 dark:text-emerald-300 bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
+                    />
                   </div>
                 </div>
 
-                <div className="w-36 shrink-0 space-y-1">
-                  <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wider block text-right">
-                    Completed Pcs <span className="text-rose-500">*</span>
-                  </label>
-                  <Input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    value={line.completedQty}
-                    onChange={(e) => handleQtyChange(idx, e.target.value)}
-                    placeholder="Completed pcs"
-                    className="h-8 text-xs font-mono font-bold text-right text-emerald-700 dark:text-emerald-300 bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
-                  />
-                </div>
+                {(() => {
+                  const matchedProd = productsList.find((p) => p.id === line.productId);
+                  const matchedVar = line.variantId
+                    ? matchedProd?.variants?.find((v: any) => v.id === line.variantId)
+                    : matchedProd?.variants?.[0];
+                  const hasSizes =
+                    (line.sizeBreakdown && Object.keys(line.sizeBreakdown).length > 0) ||
+                    (line.cutSizeBreakdown && Object.keys(line.cutSizeBreakdown).length > 0) ||
+                    Boolean(matchedVar?.sizeStockJson || matchedVar?.size);
+                  if (!hasSizes) return null;
+                  return (
+                    <SizeStockSyncGrid
+                      variant={matchedVar}
+                      cutSizeBreakdown={line.cutSizeBreakdown}
+                      remainingSizeBreakdown={line.remainingSizeBreakdown}
+                      value={line.sizeBreakdown || {}}
+                      accent="emerald"
+                      onChange={(nextMap, sum) => {
+                        setProductLines((prev) => {
+                          const copy = [...prev];
+                          copy[idx] = {
+                            ...copy[idx],
+                            sizeBreakdown: nextMap,
+                            completedQty: sum > 0 ? sum : copy[idx].completedQty,
+                          };
+                          return copy;
+                        });
+                      }}
+                    />
+                  );
+                })()}
               </div>
             ))
           )}

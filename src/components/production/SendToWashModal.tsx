@@ -23,6 +23,8 @@ import {
   Info,
 } from 'lucide-react';
 import { BatchStatusBadge } from './BatchStatusBadge';
+import { SizeBreakdownBadges } from './SizeBreakdownBadges';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
 
 export interface SendToWashModalProps {
   open: boolean;
@@ -95,6 +97,7 @@ export const SendToWashModal: React.FC<SendToWashModalProps> = ({
       remaining: number;
       progressPct: number;
       imageUrl?: string | null;
+      sizeBreakdown?: SizeBreakdownMap | null;
     }> = [];
 
     let raw = activeBatch.targetProducts;
@@ -128,6 +131,7 @@ export const SendToWashModal: React.FC<SendToWashModalProps> = ({
             remaining,
             progressPct,
             imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+            sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
           });
         });
     } else if (activeBatch.materialUsages && Array.isArray(activeBatch.materialUsages) && activeBatch.materialUsages.length > 0) {
@@ -384,6 +388,7 @@ export const SendToWashModal: React.FC<SendToWashModalProps> = ({
                               {tp.sku && <span>SKU: {tp.sku}</span>}
                               {tp.barcode && <span>• Barcode: {tp.barcode}</span>}
                             </div>
+                            <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact totalQty={tp.sentToLineQty} />
                           </div>
                         </div>
 

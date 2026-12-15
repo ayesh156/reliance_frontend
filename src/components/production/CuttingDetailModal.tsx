@@ -31,6 +31,8 @@ import {
   Loader2,
 } from 'lucide-react';
 import { BatchStatusBadge } from './BatchStatusBadge';
+import { SizeBreakdownBadges } from './SizeBreakdownBadges';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
 import { post } from '../../lib/api';
 import { toast } from 'react-toastify';
 import {
@@ -244,6 +246,7 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
       plannedQty?: number;
       sentToLineQty?: number;
       imageUrl?: string | null;
+      sizeBreakdown?: SizeBreakdownMap | null;
     }> = [];
 
     let parsed = order.targetProducts;
@@ -271,6 +274,7 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
             plannedQty: tp.plannedQty,
             sentToLineQty: Number(tp.sentToLineQty ?? tp.lineSentQty) || 0,
             imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+            sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
           });
         });
     } else if (order.product) {
@@ -364,6 +368,7 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
                           {tp.sku && <span>SKU: {tp.sku}</span>}
                           {tp.barcode && <span>• Barcode: {tp.barcode}</span>}
                         </div>
+                        <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact totalQty={tp.cutQty} />
                       </div>
                     </div>
 

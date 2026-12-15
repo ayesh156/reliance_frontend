@@ -382,6 +382,7 @@ export const ProductFormPage: React.FC = () => {
         stock: v.stock !== undefined && v.stock !== null && String(v.stock).trim() !== ''
           ? Math.max(0, parseInt(String(v.stock), 10) || 0)
           : 0,
+        ...(v.unsizedStock !== undefined ? { unsizedStock: v.unsizedStock } : {}),
         sizeStockJson: v.sizeStockJson || null,
         sizeStep: v.sizeStep || 2,
       }));

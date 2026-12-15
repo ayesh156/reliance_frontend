@@ -14,7 +14,7 @@ import { ColorCombobox } from './ColorCombobox';
 import { VariantModal } from './VariantModal';
 import type { VariantItem } from '../../types/product';
 import { resolveImageUrl, handleImageError } from '../../utils/imageUrl';
-import { parseSizeStockJson } from '../../utils/sizeMatrix';
+import { parseSizeStockJson, getUnsizedStock } from '../../utils/sizeMatrix';
 
 
 interface VariantTableProps {
@@ -535,22 +535,30 @@ export const VariantTable: React.FC<VariantTableProps> = ({
                             }`}>
                               {v.stock || 0}
                             </span>
-                            {sizeEntries.length > 0 && (
-                              <div className="flex flex-wrap justify-center gap-0.5 max-w-[170px]">
-                                {sizeEntries.map((se) => (
-                                  <span
-                                    key={se.size}
-                                    className={`px-1 py-0 rounded text-[9px] font-mono border ${
-                                      se.stock > 0
-                                        ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
-                                        : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
-                                    }`}
-                                  >
-                                    {se.size}:{se.stock}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
+                            {sizeEntries.length > 0 && (() => {
+                              const unsized = getUnsizedStock(v.stock || 0, sizeEntries);
+                              return (
+                                <div className="flex flex-wrap justify-center gap-0.5 max-w-[180px]">
+                                  {sizeEntries.map((se) => (
+                                    <span
+                                      key={se.size}
+                                      className={`px-1 py-0 rounded text-[9px] font-mono border ${
+                                        se.stock > 0
+                                          ? 'bg-emerald-50/70 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/50'
+                                          : 'bg-rose-50/70 text-rose-600 border-rose-200/70 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/50'
+                                      }`}
+                                    >
+                                      {se.size}:{se.stock}
+                                    </span>
+                                  ))}
+                                  {unsized > 0 && (
+                                    <span className="px-1 py-0 rounded text-[9px] font-mono font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60">
+                                      +{unsized} Unsized
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             {hasMultiPrice && (
                               <span className="px-1.5 py-0 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 text-[9px] font-semibold">
                                 Multi-Price

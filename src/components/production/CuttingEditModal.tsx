@@ -14,6 +14,8 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { getProductImageUrl, getCurrentLocalDateTime, formatToLocalInputDateTime, round2, formatQty2 } from '../../lib/utils';
 import { put } from '../../lib/api';
 import { toast } from 'react-toastify';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
+import { SizeCutMatrixInput } from './SizeCutMatrixInput';
 import {
   Scissors,
   Plus,
@@ -41,6 +43,8 @@ export interface EditTargetProductRow {
   variantId?: string;
   cutQty: number | '';
   plannedQty: number | '';
+  sizeBreakdown?: SizeBreakdownMap;
+  syncedSizeBreakdown?: SizeBreakdownMap;
 }
 
 export interface CuttingEditModalProps {
@@ -216,6 +220,8 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
               variantId: tp.variantId ? String(tp.variantId) : '',
               cutQty: cutPieces,
               plannedQty: cutPieces,
+              sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
+              syncedSizeBreakdown: parseSizeBreakdownJson(tp.syncedSizeBreakdown),
             };
           }
         );
@@ -443,6 +449,8 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
           const prod = productsList.find((p) => p.id === Number(tp.productId));
           const firstVariant = prod?.variants?.[0];
           const cutPieces = Number(tp.cutQty) || 0;
+          const cleanedBd = parseSizeBreakdownJson(tp.sizeBreakdown);
+          const hasBd = Object.keys(cleanedBd).length > 0;
 
           return {
             productId: Number(tp.productId),
@@ -452,6 +460,7 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
             barcode: firstVariant?.barcode || '',
             cutQty: cutPieces,
             plannedQty: cutPieces,
+            ...(hasBd ? { sizeBreakdown: cleanedBd, syncedSizeBreakdown: tp.syncedSizeBreakdown || {} } : {}),
           };
         });
 
@@ -831,6 +840,34 @@ export const CuttingEditModal: React.FC<CuttingEditModalProps> = ({
                           />
                         </div>
                       </div>
+
+                      {/* Size-Wise Cut Quantities Matrix */}
+                      {(() => {
+                        const prod = productsList.find((p) => p.id === Number(prodRow.productId));
+                        const matchedVar = prodRow.variantId
+                          ? prod?.variants?.find((v: any) => String(v.id) === String(prodRow.variantId))
+                          : prod?.variants?.[0];
+                        if (!matchedVar) return null;
+                        return (
+                          <SizeCutMatrixInput
+                            variant={matchedVar}
+                            value={prodRow.sizeBreakdown}
+                            onChange={(nextMap, sum) => {
+                              setTargetProducts((prev) => {
+                                const next = [...prev];
+                                if (next[pIdx]) {
+                                  next[pIdx] = {
+                                    ...next[pIdx],
+                                    sizeBreakdown: nextMap,
+                                    ...(sum > 0 ? { cutQty: sum } : {}),
+                                  };
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
                   );
                 })}

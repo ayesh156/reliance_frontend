@@ -5,7 +5,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatCurrency, getProductImageUrl, handleImageError } from '../lib/utils';
 import { get, post, put, del } from '../lib/api';
-import { parseSizeStockJson, getVariantPriceRange } from '../utils/sizeMatrix';
+import { parseSizeStockJson, getVariantPriceRange, getUnsizedStock } from '../utils/sizeMatrix';
 import { toast } from 'react-toastify';
 
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../components/ui/table';
@@ -871,6 +871,10 @@ export const Products: React.FC = () => {
                       const allSizeChips = (p.variants || []).flatMap((vr) =>
                         parseSizeStockJson(vr.sizeStockJson).map((s) => ({ key: `${vr.id}-${s.size}`, ...s }))
                       );
+                      const totalUnsized = (p.variants || []).reduce((acc, vr) => {
+                        const se = parseSizeStockJson(vr.sizeStockJson);
+                        return acc + (se.length > 0 ? getUnsizedStock(vr.stock || 0, se) : 0);
+                      }, 0);
                       return allSizeChips.length > 0 ? (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {allSizeChips.slice(0, 7).map((sc) => (
@@ -885,6 +889,11 @@ export const Products: React.FC = () => {
                               {sc.size}:{sc.stock}
                             </span>
                           ))}
+                          {totalUnsized > 0 && (
+                            <span className="px-1.5 py-0 rounded text-[9px] font-mono font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60">
+                              +{totalUnsized} Unsized
+                            </span>
+                          )}
                         </div>
                       ) : null;
                     })()}
@@ -997,8 +1006,12 @@ export const Products: React.FC = () => {
                               const allChips = (p.variants || []).flatMap((vr) =>
                                 parseSizeStockJson(vr.sizeStockJson).map((s) => ({ key: `${vr.id}-${s.size}`, ...s }))
                               );
+                              const totalUnsized = (p.variants || []).reduce((acc, vr) => {
+                                const se = parseSizeStockJson(vr.sizeStockJson);
+                                return acc + (se.length > 0 ? getUnsizedStock(vr.stock || 0, se) : 0);
+                              }, 0);
                               return allChips.length > 0 ? (
-                                <div className="flex flex-wrap gap-0.5 max-w-[180px]">
+                                <div className="flex flex-wrap gap-0.5 max-w-[190px]">
                                   {allChips.slice(0, 7).map((sc) => (
                                     <span
                                       key={sc.key}
@@ -1011,6 +1024,11 @@ export const Products: React.FC = () => {
                                       {sc.size}:{sc.stock}
                                     </span>
                                   ))}
+                                  {totalUnsized > 0 && (
+                                    <span className="px-1 py-0 rounded text-[9px] font-mono font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60">
+                                      +{totalUnsized} Unsized
+                                    </span>
+                                  )}
                                 </div>
                               ) : null;
                             })()}

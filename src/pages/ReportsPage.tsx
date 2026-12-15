@@ -37,6 +37,7 @@ import {
   formatSizeBreakdownCompact,
   sortSizeLabels,
 } from '../utils/sizeMatrix';
+import { SizeBreakdownBadges } from '../components/production/SizeBreakdownBadges';
 import { FinancialAuditModal, type FinancialMetricFocus } from '../components/reports/FinancialAuditModal';
 import {
   Dialog,
@@ -5311,6 +5312,20 @@ export const ReportsPage: React.FC = () => {
                           <span className="font-bold text-slate-900 dark:text-zinc-100 text-xs sm:text-sm truncate block">
                             {row.productName || 'Garment'}
                           </span>
+                          {Array.isArray(row.targetProducts) &&
+                            row.targetProducts.some((tp: any) => tp?.sizeBreakdown && Object.keys(tp.sizeBreakdown).length > 0) && (
+                              <SizeBreakdownBadges
+                                compact
+                                sizeBreakdown={row.targetProducts.reduce((acc: Record<string, number>, tp: any) => {
+                                  if (tp?.sizeBreakdown && typeof tp.sizeBreakdown === 'object') {
+                                    Object.entries(tp.sizeBreakdown).forEach(([sz, q]) => {
+                                      acc[sz] = (acc[sz] || 0) + (Number(q) || 0);
+                                    });
+                                  }
+                                  return acc;
+                                }, {})}
+                              />
+                            )}
                           {row.rawMaterialName && row.rawMaterialName !== '-' && (
                             <span className="text-[10px] text-slate-400 dark:text-zinc-500 block truncate">
                               Fabric: {row.rawMaterialName}

@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { SearchableSelect } from '../ui/searchable-select';
 import { BatchStatusBadge } from './BatchStatusBadge';
+import { SizeBreakdownBadges } from './SizeBreakdownBadges';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
 
 export interface TargetProductItem {
   productId: number;
@@ -35,6 +37,7 @@ export interface TargetProductItem {
   remaining: number;
   progressPct: number;
   imageUrl?: string | null;
+  sizeBreakdown?: SizeBreakdownMap | null;
 }
 
 export interface LogSewnModalProps {
@@ -160,6 +163,7 @@ export const LogSewnModal: React.FC<LogSewnModalProps> = ({
           remaining,
           progressPct,
           imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+          sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
         });
       });
     }
@@ -458,6 +462,7 @@ export const LogSewnModal: React.FC<LogSewnModalProps> = ({
                                 SKU: {tp.sku}
                               </span>
                             )}
+                            <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact totalQty={tp.sentToLineQty} />
                           </div>
                         </div>
 

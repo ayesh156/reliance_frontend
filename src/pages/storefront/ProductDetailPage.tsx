@@ -12,6 +12,7 @@ import {
   sortSizeLabels,
   expandColorList,
   resolveColorHex,
+  getUnsizedStock,
 } from '../../utils/sizeMatrix';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePriceTier } from '../../utils/priceTier';
@@ -347,8 +348,12 @@ export const ProductDetailPage: React.FC = () => {
     { wholesalePrice: activeVariant?.wholesalePrice || 0, retailPrice: activeVariant?.retailPrice || 0 },
     'WHOLESALE'
   ) || retailPrice;
+  const unsizedStock = useMemo(
+    () => (activeSizeEntries.length > 0 ? getUnsizedStock(activeVariant?.stock || 0, activeSizeEntries) : 0),
+    [activeSizeEntries, activeVariant?.stock]
+  );
   const activeStock = activeSizeEntries.length > 0
-    ? (selectedSizeEntry?.stock ?? 0)
+    ? (selectedSizeEntry?.stock ?? 0) + unsizedStock
     : (activeVariant?.stock || 0);
   const totalCatalogStock = product?.variants?.reduce((sum, v) => sum + (v.stock || 0), 0) || 0;
 
@@ -931,7 +936,7 @@ export const ProductDetailPage: React.FC = () => {
                       const isSelected = selectedSize === size;
                       const sizeInfo = sizeStockSummaryMap.get(size);
                       const sizeStock = sizeInfo?.stock ?? 0;
-                      const hasStockForSize = sizeStock > 0;
+                      const hasStockForSize = sizeStock > 0 || unsizedStock > 0;
 
                       return (
                         <button

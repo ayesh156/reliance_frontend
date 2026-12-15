@@ -8,6 +8,7 @@ import {
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { parseSizeBreakdownJson, sortSizeLabels } from '../utils/sizeMatrix';
+import { SizeBreakdownBadges } from '../components/production/SizeBreakdownBadges';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
@@ -2084,6 +2085,7 @@ export const LinePage: React.FC = () => {
                               SKU: {p.sku}
                             </span>
                           )}
+                          <SizeBreakdownBadges sizeBreakdown={(p as any).sizeBreakdown} compact />
                         </div>
                       </div>
                     ))}

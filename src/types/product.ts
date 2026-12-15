@@ -10,6 +10,7 @@ export interface VariantItem {
   wholesalePrice: number;
   comparePrice?: number;
   stock: number;
+  unsizedStock?: number;
   sizeStockJson?: string | null;
   sizeStep?: number;
   // Direct primary catalog image assigned to this variant

@@ -23,6 +23,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { BatchStatusBadge } from './BatchStatusBadge';
+import { SizeBreakdownBadges } from './SizeBreakdownBadges';
+import { parseSizeBreakdownJson, type SizeBreakdownMap } from '../../utils/sizeMatrix';
 
 export interface SendToLineModalProps {
   open: boolean;
@@ -54,6 +56,7 @@ export interface TargetProductItem {
   remaining: number;
   progressPct: number;
   imageUrl?: string | null;
+  sizeBreakdown?: SizeBreakdownMap | null;
 }
 
 export const SendToLineModal: React.FC<SendToLineModalProps> = ({
@@ -120,6 +123,7 @@ export const SendToLineModal: React.FC<SendToLineModalProps> = ({
             remaining,
             progressPct,
             imageUrl: rawImg ? getProductImageUrl(rawImg) : null,
+            sizeBreakdown: parseSizeBreakdownJson(tp.sizeBreakdown),
           });
         });
     } else if (batch.materialUsages && Array.isArray(batch.materialUsages) && batch.materialUsages.length > 0) {
@@ -409,6 +413,7 @@ export const SendToLineModal: React.FC<SendToLineModalProps> = ({
                                 SKU: {tp.sku}
                               </span>
                             )}
+                            <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact totalQty={tp.cutQty || plannedQty} />
                           </div>
                         </div>
 
