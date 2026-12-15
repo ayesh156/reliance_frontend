@@ -833,10 +833,12 @@ export const ReportsPage: React.FC = () => {
           const ret = Number(s.returnedQty || 0);
           const net = Number(s.netQty || 0);
           const val = Number(s.netValue || 0);
+          // Prefer per-date quantity/return breakdown text (string-locked in Excel) with safe fallback
           const saleDateStr =
-            Array.isArray(s.saleDates) && s.saleDates.length > 0
+            String(s.dateBreakdownText || '').trim() ||
+            (Array.isArray(s.saleDates) && s.saleDates.length > 0
               ? s.saleDates.join(', ')
-              : String(s.saleDateText || s.lastPurchaseDate || '-');
+              : String(s.saleDateText || s.lastPurchaseDate || '-'));
           grandSold += sold;
           grandRet += ret;
           grandNet += net;
@@ -905,7 +907,7 @@ export const ReportsPage: React.FC = () => {
         textColumns: [0, 1, 2, 3, 4, 5, 6, 7, 11],
         integerColumns: [8, 9, 10],
         currencyColumns: [12],
-        minColWidths: [24, 14, 24, 16, 14, 14, 24, 22, 10, 12, 10, 10, 16],
+        minColWidths: [24, 14, 24, 28, 14, 14, 24, 22, 10, 12, 10, 10, 16],
       });
       toast.success(`Shop Distribution Excel exported (${filteredProductGroups.length} products)!`);
     } catch (err: any) {
@@ -4622,7 +4624,7 @@ export const ReportsPage: React.FC = () => {
                                     }`}>
                                       <th className="py-2 px-3 font-semibold text-center w-10">#</th>
                                       <th className="py-2 px-3 font-semibold min-w-[180px]">Shop / Customer</th>
-                                      <th className="py-2 px-3 font-semibold w-28 whitespace-nowrap">Date</th>
+                                      <th className="py-2 px-3 font-semibold min-w-[155px] whitespace-nowrap">Date</th>
                                       <th className="py-2 px-3 font-semibold min-w-[130px]">Invoices</th>
                                       <th className="py-2 px-3 font-semibold min-w-[140px]">Size Breakdown</th>
                                       <th className="py-2 px-3 font-semibold text-center w-20">Sold</th>
@@ -4663,27 +4665,75 @@ export const ReportsPage: React.FC = () => {
                                           </td>
                                           <td className="py-2.5 px-3 align-top">
                                             {(() => {
-                                              const dates: string[] =
-                                                Array.isArray(s.saleDates) && s.saleDates.length > 0
-                                                  ? s.saleDates
-                                                  : s.lastPurchaseDate
-                                                  ? [s.lastPurchaseDate]
-                                                  : [];
-                                              if (dates.length === 0) {
+                                              const entries: Array<{
+                                                date: string;
+                                                soldQty: number;
+                                                returnedQty: number;
+                                                netQty: number;
+                                                invoiceNumbers?: string[];
+                                              }> = Array.isArray(s.dateEntries) && s.dateEntries.length > 0
+                                                ? s.dateEntries
+                                                : (Array.isArray(s.saleDates) && s.saleDates.length > 0
+                                                    ? s.saleDates
+                                                    : s.lastPurchaseDate
+                                                    ? [s.lastPurchaseDate]
+                                                    : []
+                                                  ).map((d: string) => ({
+                                                    date: d,
+                                                    soldQty: 0,
+                                                    returnedQty: 0,
+                                                    netQty: 0,
+                                                    invoiceNumbers: [],
+                                                  }));
+
+                                              if (entries.length === 0) {
                                                 return <span className="text-slate-400">-</span>;
                                               }
-                                              if (dates.length === 1) {
-                                                return (
-                                                  <span className="whitespace-nowrap font-mono text-xs text-slate-600 dark:text-zinc-300">
-                                                    {dates[0]}
-                                                  </span>
-                                                );
-                                              }
+
+                                              const hasStructuredCounts = Array.isArray(s.dateEntries) && s.dateEntries.length > 0;
+
                                               return (
-                                                <div className="flex flex-col gap-0.5 whitespace-nowrap font-mono text-xs text-slate-600 dark:text-zinc-300">
-                                                  {dates.map((d) => (
-                                                    <span key={d}>{d}</span>
-                                                  ))}
+                                                <div className="flex flex-col gap-1 font-mono text-xs text-slate-600 dark:text-zinc-300">
+                                                  {entries.map((entry) => {
+                                                    const invText =
+                                                      Array.isArray(entry.invoiceNumbers) && entry.invoiceNumbers.length > 0
+                                                        ? entry.invoiceNumbers.join(', ')
+                                                        : '';
+                                                    const qtyParts: string[] = [];
+                                                    if (entry.soldQty > 0) qtyParts.push(`Sold: ${entry.soldQty} pcs`);
+                                                    if (entry.returnedQty > 0) qtyParts.push(`Ret: ${entry.returnedQty} pcs`);
+                                                    const titleTip = [invText, qtyParts.join(', ')].filter(Boolean).join(' — ');
+
+                                                    return (
+                                                      <div
+                                                        key={entry.date}
+                                                        title={titleTip || entry.date}
+                                                        className="flex items-center gap-1.5 whitespace-nowrap"
+                                                      >
+                                                        <span>{entry.date}</span>
+                                                        {hasStructuredCounts && entry.soldQty > 0 && entry.returnedQty === 0 && (
+                                                          <span className="px-1.5 py-0 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60">
+                                                            {entry.soldQty}
+                                                          </span>
+                                                        )}
+                                                        {hasStructuredCounts && entry.soldQty === 0 && entry.returnedQty > 0 && (
+                                                          <span className="px-1.5 py-0 rounded text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60">
+                                                            -{entry.returnedQty} Ret
+                                                          </span>
+                                                        )}
+                                                        {hasStructuredCounts && entry.soldQty > 0 && entry.returnedQty > 0 && (
+                                                          <>
+                                                            <span className="px-1.5 py-0 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60">
+                                                              +{entry.soldQty}
+                                                            </span>
+                                                            <span className="px-1.5 py-0 rounded text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60">
+                                                              -{entry.returnedQty} Ret
+                                                            </span>
+                                                          </>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  })}
                                                 </div>
                                               );
                                             })()}
@@ -4799,15 +4849,40 @@ export const ReportsPage: React.FC = () => {
                                           <span className="font-bold text-slate-900 dark:text-zinc-100 block break-words">
                                             {sIdx + 1}. {s.shopName}
                                           </span>
-                                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-zinc-400">
-                                            {((Array.isArray(s.saleDates) && s.saleDates.length > 0) || s.lastPurchaseDate) && (
+                                          <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500 dark:text-zinc-400">
+                                            {Array.isArray(s.dateEntries) && s.dateEntries.length > 0 ? (
+                                              s.dateEntries.map((entry: any) => {
+                                                const isPureRet = entry.soldQty === 0 && entry.returnedQty > 0;
+                                                const isMixed = entry.soldQty > 0 && entry.returnedQty > 0;
+                                                const labelText = isMixed
+                                                  ? `${entry.date}: +${entry.soldQty} / -${entry.returnedQty} Ret`
+                                                  : isPureRet
+                                                  ? `${entry.date}: -${entry.returnedQty} Ret`
+                                                  : `${entry.date}: ${entry.soldQty}`;
+                                                return (
+                                                  <span
+                                                    key={entry.date}
+                                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono font-medium border ${
+                                                      isPureRet
+                                                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900/60'
+                                                        : isMixed
+                                                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/60'
+                                                        : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
+                                                    }`}
+                                                  >
+                                                    <Calendar className="size-2.5 shrink-0" />
+                                                    {labelText}
+                                                  </span>
+                                                );
+                                              })
+                                            ) : ((Array.isArray(s.saleDates) && s.saleDates.length > 0) || s.lastPurchaseDate) ? (
                                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-mono font-medium text-slate-700 dark:text-zinc-300">
                                                 <Calendar className="size-2.5 shrink-0" />
                                                 {Array.isArray(s.saleDates) && s.saleDates.length > 0
                                                   ? s.saleDates.join(', ')
                                                   : s.lastPurchaseDate}
                                               </span>
-                                            )}
+                                            ) : null}
                                             {s.town && s.town !== '-' && (
                                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-medium">
                                                 <MapPin className="size-2.5 shrink-0" />

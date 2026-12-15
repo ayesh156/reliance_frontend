@@ -238,7 +238,14 @@ export async function generateChequeLedgerPdf(
     doc.text(card.value, cardX + 6, curY + 26);
   });
 
-  curY += cardHeight + 14;
+  curY += cardHeight + 10;
+
+  // Compact legend explaining per-date quantity/return notation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
+  curY += 8;
 
   const tableData = mappedRows.map((r) => [
     r.chequeNumber,
@@ -456,7 +463,14 @@ export async function generateMaterialProductionPdf(
     doc.text(card.value, cardX + 6, curY + 26);
   });
 
-  curY += cardHeight + 14;
+  curY += cardHeight + 10;
+
+  // Compact legend explaining per-date quantity/return notation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
+  curY += 8;
 
   const tableData = rawRows.map((r) => [
     r.code || '-',
@@ -1604,7 +1618,14 @@ export async function generateGarmentProductionPdf(
       }
     });
 
-    curY += cardHeight + 14;
+    curY += cardHeight + 10;
+
+  // Compact legend explaining per-date quantity/return notation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
+  curY += 8;
 
     const finBody = finRows.map((r, idx) => [
       String(idx + 1),
@@ -2105,7 +2126,14 @@ export async function generateWashReadyDispatchPdf(
     doc.text(card.value, cardX + 5, curY + 24);
   });
 
-  curY += cardHeight + 14;
+  curY += cardHeight + 10;
+
+  // Compact legend explaining per-date quantity/return notation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
+  curY += 8;
 
   // Factory-ready dispatch table rows (SEWN -> WASH READY -> SENT WASH -> CHECK)
   const tableBody = rows.map((row, idx) => {
@@ -4132,6 +4160,14 @@ export function exportDailySewnExcel(
   });
 }
 
+export interface ProductShopDateEntry {
+  date: string;
+  soldQty: number;
+  returnedQty: number;
+  netQty: number;
+  invoiceNumbers?: string[];
+}
+
 export interface ProductShopGroupShopRow {
   customerId?: number | null;
   shopName: string;
@@ -4148,6 +4184,9 @@ export interface ProductShopGroupShopRow {
   netValue: number;
   saleDates?: string[];
   saleDateText?: string;
+  dateEntries?: ProductShopDateEntry[];
+  dateBreakdownLines?: string[];
+  dateBreakdownText?: string;
   lastPurchaseDate?: string;
 }
 
@@ -4184,11 +4223,12 @@ export async function generateProductShopDistributionPdf(
   options: ProductShopDistributionPdfOptions = {}
 ): Promise<jsPDF> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-  const startX = 42.5;
+  // Use printer-safe 10mm (28.35pt) left/right margins so NET VALUE (RS.) never clips on physical A4 prints
+  const startX = 28.35;
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const rightMargin = pageWidth - startX;
-  const contentWidth = rightMargin - startX; // 510.28pt
+  const contentWidth = rightMargin - startX; // ~538.58pt (190mm)
 
   const logoData = await loadLogoAsDataUrl();
   const generatedTimestamp = formatReportTimestamp(new Date());
@@ -4265,7 +4305,14 @@ export async function generateProductShopDistributionPdf(
     doc.text(card.value, cardX + 6, curY + 26, { maxWidth: cardWidth - 12 });
   });
 
-  curY += cardHeight + 14;
+  curY += cardHeight + 10;
+
+  // Compact legend explaining per-date quantity/return notation
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
+  curY += 8;
 
   // Render each Product Group as its own shaded monochrome header banner + shop table
   productGroups.forEach((group, gIdx) => {
@@ -4303,7 +4350,19 @@ export async function generateProductShopDistributionPdf(
       const sizeText = s.sizeBreakdownText && s.sizeBreakdownText.trim() ? s.sizeBreakdownText : '-';
       const shareStr = `${Number(s.sharePercent || 0).toFixed(1)}%`;
       const dateCell =
-        Array.isArray(s.saleDates) && s.saleDates.length > 0
+        Array.isArray(s.dateEntries) && s.dateEntries.length > 0
+          ? s.dateEntries
+              .map((entry) => {
+                if (entry.soldQty > 0 && entry.returnedQty > 0) {
+                  return `${entry.date} (+${entry.soldQty}/-${entry.returnedQty} R)`;
+                }
+                if (entry.returnedQty > 0) {
+                  return `${entry.date} (-${entry.returnedQty} R)`;
+                }
+                return `${entry.date} (${entry.soldQty})`;
+              })
+              .join('\n')
+          : Array.isArray(s.saleDates) && s.saleDates.length > 0
           ? s.saleDates.join('\n')
           : s.lastPurchaseDate || '-';
 
@@ -4335,9 +4394,9 @@ export async function generateProductShopDistributionPdf(
             colSpan: 6,
             styles: { halign: 'right', fontStyle: 'bold' },
           },
-          { content: String(group.totalSoldQty), styles: { halign: 'center', fontStyle: 'bold' } },
-          { content: group.totalReturnedQty > 0 ? String(group.totalReturnedQty) : '0', styles: { halign: 'center', fontStyle: 'bold' } },
-          { content: String(group.totalNetQty), styles: { halign: 'center', fontStyle: 'bold' } },
+          { content: String(group.totalSoldQty), styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: group.totalReturnedQty > 0 ? String(group.totalReturnedQty) : '0', styles: { halign: 'right', fontStyle: 'bold' } },
+          { content: String(group.totalNetQty), styles: { halign: 'right', fontStyle: 'bold' } },
           { content: '100%', styles: { halign: 'center', fontStyle: 'bold' } },
           { content: formatAmountNum(group.totalNetValue), styles: { halign: 'right', fontStyle: 'bold' } },
         ],
@@ -4349,15 +4408,15 @@ export async function generateProductShopDistributionPdf(
         fontStyle: 'bold',
         lineColor: [0, 0, 0],
         lineWidth: { top: 0.4, bottom: 0.6, left: 0, right: 0 },
-        cellPadding: { top: 3.5, bottom: 3.5, left: 2.5, right: 2.5 },
+        cellPadding: { top: 3.5, bottom: 3.5, left: 2, right: 2 },
       },
       bodyStyles: {
         fillColor: [255, 255, 255],
         textColor: [0, 0, 0],
-        fontSize: 7,
+        fontSize: 6.8,
         lineColor: [226, 232, 240],
         lineWidth: { bottom: 0.4, top: 0, left: 0, right: 0 },
-        cellPadding: { top: 3.5, bottom: 3.5, left: 2.5, right: 2.5 },
+        cellPadding: { top: 3.5, bottom: 3.5, left: 2, right: 2 },
         overflow: 'linebreak',
       },
       footStyles: {
@@ -4367,20 +4426,20 @@ export async function generateProductShopDistributionPdf(
         fontStyle: 'bold',
         lineColor: [0, 0, 0],
         lineWidth: { top: 0.6, bottom: 0.8, left: 0, right: 0 },
-        cellPadding: { top: 4, bottom: 4, left: 2.5, right: 2.5 },
+        cellPadding: { top: 4, bottom: 4, left: 2, right: 2 },
       },
       columnStyles: {
         0: { cellWidth: 18, halign: 'center' },
-        1: { cellWidth: 80, halign: 'left', fontStyle: 'bold' },
-        2: { cellWidth: 50, halign: 'left' },
-        3: { cellWidth: 44, halign: 'left' },
-        4: { cellWidth: 56, halign: 'left' },
-        5: { cellWidth: 60.28, halign: 'left' },
-        6: { cellWidth: 28, halign: 'center' },
-        7: { cellWidth: 24, halign: 'center' },
-        8: { cellWidth: 38, halign: 'center', fontStyle: 'bold' },
-        9: { cellWidth: 34, halign: 'center' },
-        10: { cellWidth: 78, halign: 'right', fontStyle: 'bold' },
+        1: { cellWidth: 78, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 80, halign: 'left' },
+        3: { cellWidth: 48, halign: 'left' },
+        4: { cellWidth: 52, halign: 'left' },
+        5: { cellWidth: contentWidth - 480, halign: 'left' },
+        6: { cellWidth: 28, halign: 'right' },
+        7: { cellWidth: 25, halign: 'right' },
+        8: { cellWidth: 34, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 35, halign: 'center' },
+        10: { cellWidth: 82, halign: 'right', fontStyle: 'bold' },
       },
       rowPageBreak: 'avoid',
       pageBreak: 'auto',
