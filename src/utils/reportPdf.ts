@@ -4187,6 +4187,7 @@ export interface ProductShopGroupShopRow {
   dateEntries?: ProductShopDateEntry[];
   dateBreakdownLines?: string[];
   dateBreakdownText?: string;
+  firstPurchaseDate?: string;
   lastPurchaseDate?: string;
 }
 
@@ -4341,6 +4342,7 @@ export async function generateProductShopDistributionPdf(
 
     curY += bannerHeight;
 
+    // Preserve backend chronological Date ASC order for both shops and per-date entries
     const shopRows = (group.shops || []).map((s, sIdx) => {
       const invList = Array.isArray(s.invoiceNumbers) ? s.invoiceNumbers : [];
       const invDisplay =
