@@ -302,34 +302,34 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="w-[95vw] sm:max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 shadow-2xl">
           {/* Streamlined Header */}
-          <DialogHeader className="px-5 py-4 border-b border-slate-100 dark:border-zinc-800 shrink-0 bg-white dark:bg-zinc-950 z-10">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="size-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20 shadow-xs">
-                  <History className="w-5 h-5" />
+          <DialogHeader className="px-3.5 py-3 sm:px-5 sm:py-4 pr-10 sm:pr-12 border-b border-slate-100 dark:border-zinc-800 shrink-0 bg-white dark:bg-zinc-950 z-10 text-left">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div className="size-9 sm:size-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20 shadow-xs shrink-0">
+                  <History className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
-                <div>
-                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2.5 flex-wrap">
-                    <span>Cutting #{order.productionNo}</span>
+                <div className="min-w-0">
+                  <DialogTitle className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                    <span className="break-words">Cutting #{order.productionNo}</span>
                     <BatchStatusBadge status={order.status} isStockSynced={order.isStockSynced} />
                   </DialogTitle>
-                  <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                     Manufacturing Audit Trail &amp; Stage Flow
                   </p>
                 </div>
               </div>
 
-              <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700">
+              <span className="hidden sm:inline-flex font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shrink-0">
                 #{order.productionNo}
               </span>
             </div>
           </DialogHeader>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3 sm:space-y-4">
             {/* Target Garment Products Breakdown */}
-            <div className="p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
-              <div className="flex items-center justify-between">
+            <div className="p-3 sm:p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
                   <Shirt className="size-3.5 text-amber-600 dark:text-amber-400" />
                   <span>TARGET GARMENTS ({targetProductsList.length})</span>
@@ -343,40 +343,41 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
                 {targetProductsList.map((tp, idx) => (
                   <div
                     key={`prod-${tp.productId}-${idx}`}
-                    className="p-2.5 bg-white dark:bg-zinc-950 rounded-lg border border-slate-200/90 dark:border-zinc-800 flex items-center justify-between gap-3 shadow-2xs"
+                    className="p-2.5 bg-white dark:bg-zinc-950 rounded-lg border border-slate-200/90 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 shadow-2xs"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {tp.imageUrl ? (
-                        <img
-                          src={tp.imageUrl}
-                          alt={tp.productName}
-                          className="size-8 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <div className="size-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 flex items-center justify-center shrink-0 text-amber-600 dark:text-amber-400">
-                          <Shirt className="size-4" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <h5 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <div className="size-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 flex items-center justify-center shrink-0 text-amber-600 dark:text-amber-400 overflow-hidden relative">
+                        <Shirt className="size-4" />
+                        {tp.imageUrl && (
+                          <img
+                            src={tp.imageUrl}
+                            alt={tp.productName}
+                            className="absolute inset-0 w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = 'none';
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <h5 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                           {tp.productName}
                         </h5>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-500 font-mono">
-                          {tp.sku && <span>SKU: {tp.sku}</span>}
-                          {tp.barcode && <span>• Barcode: {tp.barcode}</span>}
-                        </div>
-                        <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact totalQty={tp.cutQty} />
+                        {(tp.sku || tp.barcode) && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 font-mono break-words">
+                            {tp.sku && <span>SKU: {tp.sku}</span>}
+                            {tp.barcode && <span>• Barcode: {tp.barcode}</span>}
+                          </div>
+                        )}
+                        <SizeBreakdownBadges sizeBreakdown={tp.sizeBreakdown} compact />
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge variant="outline" className="font-mono text-[10px] font-bold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1.5 sm:pt-0 border-t border-slate-100 dark:border-zinc-800/80 sm:border-t-0 sm:shrink-0">
+                      <Badge variant="outline" className="font-mono text-[10px] font-bold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 whitespace-nowrap">
                         Cut: {formatQty(tp.cutQty ?? 0)} Pcs
                       </Badge>
-                      <Badge variant="outline" className="font-mono text-[10px] font-bold px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800">
+                      <Badge variant="outline" className="font-mono text-[10px] font-bold px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 whitespace-nowrap">
                         Sent to Line: {formatQty(tp.sentToLineQty ?? 0)} Pcs
                       </Badge>
                     </div>
@@ -387,36 +388,91 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
 
             {/* Raw Material Consumption Breakdown */}
             {order.materialUsages && order.materialUsages.length > 0 && (
-              <div className="p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
-                <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="size-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>Allocated Raw Materials</span>
-                </h4>
-                <div className="space-y-2">
-                  {order.materialUsages.map((usage: any) => (
-                    <div
-                      key={usage.id}
-                      className="p-2.5 bg-white dark:bg-zinc-950 rounded-lg border border-slate-200/90 dark:border-zinc-800 flex items-center justify-between gap-2 shadow-2xs text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {usage.rawMaterial?.name || 'Raw Material'}
+              <div className="p-3 sm:p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers className="size-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Allocated Raw Materials</span>
+                  </h4>
+                  {(() => {
+                    const computedTotalCost = order.materialUsages.reduce((sum: number, u: any) => {
+                      const qty = Number(u.netConsumedQty ?? u.issuedQty ?? 0);
+                      const unitPrice = Number(u.unitPrice || u.unitCost || u.rawMaterial?.unitCostAverage || 0);
+                      const lineCost = u.lineTotalCost !== undefined ? Number(u.lineTotalCost) : unitPrice * qty;
+                      return sum + lineCost;
+                    }, 0);
+                    const batchTotalCost =
+                      Number(order.totalMaterialCost) > 0 ? Number(order.totalMaterialCost) : computedTotalCost;
+                    const batchPieces =
+                      Number(order.cutQty) > 0
+                        ? Number(order.cutQty)
+                        : targetProductsList.reduce((s: number, tp: any) => s + Number(tp.cutQty ?? tp.plannedQty ?? 0), 0) ||
+                          Number(order.targetQuantity || order.completedQty || 0);
+                    const batchCostPerPiece =
+                      Number(order.costPerPiece) > 0
+                        ? Number(order.costPerPiece)
+                        : batchPieces > 0
+                          ? batchTotalCost / batchPieces
+                          : 0;
+                    if (batchTotalCost <= 0) return null;
+                    return (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 font-mono text-[10px] font-bold">
+                          Total Material Cost: Rs. {batchTotalCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          Code: {usage.rawMaterial?.code || '—'} · Rolls: {usage.piecesCount || 1}
+                        {batchCostPerPiece > 0 && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 font-mono text-[10px] font-bold">
+                            Cost / Pc: Rs. {batchCostPerPiece.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+                <div className="space-y-2">
+                  {order.materialUsages.map((usage: any) => {
+                    const qty = Number(usage.netConsumedQty ?? usage.issuedQty ?? 0);
+                    const unitLabel = usage.rawMaterial?.unit || 'Yards';
+                    const unitPrice = Number(usage.unitPrice || usage.unitCost || usage.rawMaterial?.unitCostAverage || 0);
+                    const lineCost = usage.lineTotalCost !== undefined ? Number(usage.lineTotalCost) : unitPrice * qty;
+
+                    return (
+                      <div
+                        key={usage.id}
+                        className="p-2.5 bg-white dark:bg-zinc-950 rounded-lg border border-slate-200/90 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 shadow-2xs text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-900 dark:text-white break-words">
+                            {usage.rawMaterial?.name || 'Raw Material'}
+                          </span>
+                          <div className="text-[10px] text-slate-500 font-mono">
+                            Code: {usage.rawMaterial?.code || '—'} · Rolls: {usage.piecesCount || 1}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 sm:block sm:text-right font-mono shrink-0">
+                          <div className="font-bold text-amber-700 dark:text-amber-400">
+                            {formatQty(qty)} {unitLabel}
+                            {unitPrice > 0 && (
+                              <span className="text-slate-600 dark:text-zinc-300 font-medium">
+                                {' '}@ Rs. {unitPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/{unitLabel.toLowerCase().replace(/s$/, '')}
+                              </span>
+                            )}
+                          </div>
+                          {unitPrice > 0 && (
+                            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                              Rs. {lineCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          )}
                         </div>
                       </div>
-                      <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
-                        {formatQty(usage.netConsumedQty ?? usage.issuedQty)} {usage.rawMaterial?.unit || 'Yards'}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {/* Activity Logs Timeline */}
-            <div className="p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
+            <div className="p-3 sm:p-3.5 bg-slate-50/80 dark:bg-zinc-900/40 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5 shadow-2xs">
               <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
                 <Clock className="size-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Manufacturing Log &amp; Audit Trail</span>
@@ -445,17 +501,17 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
                         key={log.id}
                         className="p-2.5 bg-white dark:bg-zinc-950 rounded-lg border border-slate-200/90 dark:border-zinc-800 space-y-1.5 shadow-2xs text-xs"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${trans.fromStyle}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${trans.fromStyle}`}>
                               {trans.fromStage}
                             </span>
-                            <ArrowRight className="size-3 text-slate-400" />
-                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${trans.toStyle}`}>
+                            <ArrowRight className="size-3 text-slate-400 shrink-0" />
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${trans.toStyle}`}>
                               {trans.toStage}
                             </span>
                           </div>
-                          <span className="text-[10px] font-mono text-slate-500 dark:text-zinc-400 font-medium">
+                          <span className="text-[11px] font-mono text-slate-400 font-medium">
                             {formatSriLankaDateTime(log.timestamp || log.createdAt)}
                           </span>
                         </div>
@@ -469,17 +525,45 @@ export const CuttingDetailModal: React.FC<CuttingDetailModalProps> = ({
                                 .filter(Boolean);
 
                               const displayLines = lines.length > 0 ? lines : [rawNotes];
+                              const isCuttingLog =
+                                String(log.stage || '').toUpperCase() === 'CUTTING' ||
+                                actUpper.includes('INITIAL_CUT') ||
+                                actUpper === 'CUTTING';
+                              const hasInlinePrice = /@\s*Rs\./i.test(rawNotes);
+                              const legacyPriceLines =
+                                isCuttingLog && !hasInlinePrice && Array.isArray(order.materialUsages)
+                                  ? order.materialUsages
+                                      .map((u: any) => {
+                                        const qty = Number(u.netConsumedQty ?? u.issuedQty ?? 0);
+                                        const unitPrice = Number(u.unitPrice || u.unitCost || u.rawMaterial?.unitCostAverage || 0);
+                                        if (unitPrice <= 0) return null;
+                                        const unitLabel = u.rawMaterial?.unit || 'YARDS';
+                                        const lineCost = u.lineTotalCost !== undefined ? Number(u.lineTotalCost) : unitPrice * qty;
+                                        return `${u.rawMaterial?.name || 'Material'}: ${formatQty(qty)} ${unitLabel} @ Rs. ${unitPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/${unitLabel} = Rs. ${lineCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                                      })
+                                      .filter((s: string | null): s is string => Boolean(s))
+                                  : [];
 
-                              return displayLines.map((line, lIdx) => (
-                                <div key={lIdx} className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-zinc-300 font-mono">
-                                  <span className="text-cyan-500 dark:text-cyan-400 mt-0.5 shrink-0">•</span>
-                                  <span className="break-words">{line}</span>
-                                </div>
-                              ));
+                              return (
+                                <>
+                                  {displayLines.map((line, lIdx) => (
+                                    <div key={lIdx} className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-zinc-300 font-mono">
+                                      <span className="text-cyan-500 dark:text-cyan-400 mt-0.5 shrink-0">•</span>
+                                      <span className="break-words">{line}</span>
+                                    </div>
+                                  ))}
+                                  {legacyPriceLines.map((pLine: string, pIdx: number) => (
+                                    <div key={`legacy-price-${pIdx}`} className="flex items-start gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
+                                      <span className="text-emerald-500 mt-0.5 shrink-0">•</span>
+                                      <span className="break-words">{pLine}</span>
+                                    </div>
+                                  ))}
+                                </>
+                              );
                             })()}
                           </div>
                         )}
-                        <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1 border-t border-slate-100 dark:border-zinc-800/80">
+                        <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-zinc-800/80">
                           <span>Operator: {log.userName || 'System'}</span>
                           <div className="flex items-center gap-2">
                             {log.quantity > 0 && (

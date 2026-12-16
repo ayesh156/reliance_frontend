@@ -64,6 +64,10 @@ import SendToWashModal from '../components/production/SendToWashModal';
 import { SendToLineModal } from '../components/production/SendToLineModal';
 import CuttingEditModal from '../components/production/CuttingEditModal';
 import { BatchStatusBadge } from '../components/production/BatchStatusBadge';
+import {
+  useRowHoverPreview,
+  ProductionRowHoverPopover,
+} from '../components/production/ProductionRowHoverPreview';
 import { TablePagination } from '../components/common/TablePagination';
 import {
   Factory,
@@ -368,6 +372,8 @@ export interface CuttingMetrics {
   pieces: number;
   totalAllocatedYards: number;
   yardsPerPiece: number;
+  totalMaterialCost: number;
+  costPerPiece: number;
   unit: string;
   // Deprecated transliterated aliases for backward compatibility
   keligana?: number;
@@ -431,10 +437,31 @@ export const computeCuttingMetrics = (order: ProductionOrder): CuttingMetrics =>
   const roundedYards = Math.round(totalAllocatedYards * 100) / 100;
   const roundedYardsPerPiece = Math.round(yardsPerPiece * 100) / 100;
 
+  // 4. Total Material Cost & Fabric Cost per Piece (preferring backend-hydrated values)
+  const rawUsages: any[] = Array.isArray(order.materialUsages) ? order.materialUsages : [];
+  const computedTotalCost = rawUsages.reduce((sum: number, u: any) => {
+    const qty = Number(u.netConsumedQty ?? u.issuedQty ?? 0);
+    const unitPrice = Number(u.unitPrice || u.unitCost || u.rawMaterial?.unitCostAverage || 0);
+    const lineCost = u.lineTotalCost !== undefined ? Number(u.lineTotalCost) : unitPrice * qty;
+    return sum + lineCost;
+  }, 0);
+  const totalMaterialCost =
+    Number((order as any).totalMaterialCost) > 0
+      ? Number((order as any).totalMaterialCost)
+      : Math.round(computedTotalCost * 100) / 100;
+  const costPerPiece =
+    Number((order as any).costPerPiece) > 0
+      ? Number((order as any).costPerPiece)
+      : pieces > 0
+        ? Math.round((totalMaterialCost / pieces) * 100) / 100
+        : 0;
+
   return {
     pieces,
     totalAllocatedYards: roundedYards,
     yardsPerPiece: roundedYardsPerPiece,
+    totalMaterialCost,
+    costPerPiece,
     unit: primaryUnit,
     keligana: pieces,
     totalAllocatedYara: roundedYards,
@@ -952,6 +979,23 @@ export const CuttingListPage: React.FC = () => {
 
   // Expanded mobile card timeline
   const [expandedTimelineBatchId, setExpandedTimelineBatchId] = useState<number | null>(null);
+
+  const isAnyModalOpen =
+    isDetailModalOpen ||
+    Boolean(sendToWashBatch) ||
+    isReturnModalOpen ||
+    isGarmentsModalOpen ||
+    isSendToLineOpen ||
+    isCreateLineBatchModalOpen ||
+    Boolean(orderToDelete) ||
+    Boolean(orderToCancel) ||
+    isCutBatchModalOpen ||
+    isEditBatchModalOpen ||
+    Boolean(orderToSyncStock);
+
+  const { hoveredRow, handleRowMouseEnter, handleRowMouseLeave, dismissHoverPreview } = useRowHoverPreview({
+    disabled: isAnyModalOpen,
+  });
 
   // Helper to format Date to YYYY-MM-DD
   const formatDateToYMD = (d: Date) => {
@@ -1949,11 +1993,11 @@ export const CuttingListPage: React.FC = () => {
                     <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 text-center w-28">
                       Pieces
                     </TableHead>
-                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 text-center w-32">
-                      Yards / Pc
-                    </TableHead>
                     <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 text-center w-36">
-                      Total Allocated (Yard)
+                      Yards &amp; Cost / Pc
+                    </TableHead>
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 text-center w-40">
+                      Total Allocated
                     </TableHead>
                     <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400 text-center w-24">
                       Status
@@ -1971,6 +2015,9 @@ export const CuttingListPage: React.FC = () => {
                     return (
                       <TableRow
                         key={order.id}
+                        onMouseEnter={(e) => handleRowMouseEnter(order, e)}
+                        onMouseLeave={handleRowMouseLeave}
+                        onMouseDown={dismissHoverPreview}
                         className="hover:bg-slate-50/50 dark:hover:bg-zinc-800/40 transition-colors border-b border-slate-100 dark:border-zinc-800/80"
                       >
                         {/* 1. Batch No (Clean 2-line break matching LinePage and WashPage) */}
@@ -2026,7 +2073,7 @@ export const CuttingListPage: React.FC = () => {
                                 )}
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate" title={p.productName}>
+                                    <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                                       {p.productName}
                                     </span>
                                     {p.variantName && (
@@ -2047,7 +2094,7 @@ export const CuttingListPage: React.FC = () => {
                                     )}
                                   </div>
                                   {p.sku && (
-                                    <span className="text-[10px] text-slate-400 truncate block font-mono">
+                                    <span className="text-[10px] text-slate-400 whitespace-normal break-words block font-mono">
                                       SKU: {p.sku}
                                     </span>
                                   )}
@@ -2070,19 +2117,36 @@ export const CuttingListPage: React.FC = () => {
                         </TableCell>
 
                         {/* 4. Raw Material Cut */}
-                        <TableCell className="align-middle text-xs w-36">
+                        <TableCell className="align-middle text-xs min-w-[185px]">
                           {order.materialUsages && order.materialUsages.length > 0 ? (
-                            <div className="space-y-0.5">
-                              {order.materialUsages.slice(0, 2).map((usage) => (
-                                <div key={usage.id} className="text-slate-700 dark:text-zinc-300 font-mono text-xs truncate max-w-[150px]">
-                                  <span className="font-semibold text-slate-900 dark:text-white">{usage.rawMaterial.name}</span>
-                                  {' · '}
-                                  <span className="font-bold text-amber-700 dark:text-amber-400">{formatQty(usage.netConsumedQty)} {usage.rawMaterial.unit}</span>
-                                </div>
-                              ))}
+                            <div className="space-y-1.5">
+                              {order.materialUsages.slice(0, 2).map((usage: any) => {
+                                const qty = Number(usage.netConsumedQty ?? usage.issuedQty ?? 0);
+                                const unit = usage.rawMaterial?.unit || 'YARDS';
+                                const unitPrice = Number(usage.unitPrice || usage.unitCost || usage.rawMaterial?.unitCostAverage || 0);
+                                const lineCost = usage.lineTotalCost !== undefined ? Number(usage.lineTotalCost) : unitPrice * qty;
+                                return (
+                                  <div key={usage.id} className="font-mono text-xs whitespace-normal break-words leading-snug">
+                                    <div className="text-slate-700 dark:text-zinc-300">
+                                      <span className="font-semibold text-slate-900 dark:text-white">{usage.rawMaterial?.name}</span>
+                                      {' · '}
+                                      <span className="font-bold text-amber-700 dark:text-amber-400">{formatQty(qty)} {unit}</span>
+                                    </div>
+                                    {unitPrice > 0 && (
+                                      <div className="text-[10px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                                        @ Rs. {unitPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })}/{unit.toLowerCase().replace(/s$/, '')}
+                                        {' · '}
+                                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                          Rs. {lineCost.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                               {order.materialUsages.length > 2 && (
                                 <span className="text-[10px] text-slate-400 block font-mono">
-                                  +{order.materialUsages.length - 2} more
+                                  +{order.materialUsages.length - 2} more (hover row for all)
                                 </span>
                               )}
                             </div>
@@ -2098,25 +2162,47 @@ export const CuttingListPage: React.FC = () => {
                           </span>
                         </TableCell>
 
-                        {/* 6. Yards per Piece (Material consumed per piece) */}
-                        <TableCell className="align-middle text-center w-32 font-mono">
-                          {metrics.yardsPerPiece > 0 ? (
+                        {/* 6. Yards & Cost per Piece */}
+                        <TableCell className="align-middle text-center w-36 font-mono">
+                          <div className="flex flex-col items-center gap-1">
+                            {metrics.yardsPerPiece > 0 ? (
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-xs bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/60"
+                                title={`${metrics.totalAllocatedYards} ${metrics.unit} consumed / ${metrics.pieces} pieces cut`}
+                              >
+                                {metrics.yardsPerPiece.toFixed(2)} {metrics.unit}/Pc
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-xs">—</span>
+                            )}
                             <span
-                              className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-xs bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/60"
-                              title={`${metrics.totalAllocatedYards} ${metrics.unit} consumed / ${metrics.pieces} pieces cut`}
+                              className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded ${
+                                metrics.costPerPiece > 0
+                                  ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                  : 'text-slate-400 dark:text-zinc-500'
+                              }`}
                             >
-                              {metrics.yardsPerPiece.toFixed(2)} {metrics.unit}/Pc
+                              Rs. {metrics.costPerPiece.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / Pc
                             </span>
-                          ) : (
-                            <span className="text-slate-400 text-xs">—</span>
-                          )}
+                          </div>
                         </TableCell>
 
-                        {/* 7. Total Yards Allocated for Pieces */}
-                        <TableCell className="align-middle text-center w-36 font-mono">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-xs bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200/70 dark:border-amber-800/60">
-                            {metrics.totalAllocatedYards.toLocaleString()} {metrics.unit}
-                          </span>
+                        {/* 7. Total Allocated (Yard & Material Cost) */}
+                        <TableCell className="align-middle text-center w-40 font-mono">
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-xs bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200/70 dark:border-amber-800/60">
+                              {metrics.totalAllocatedYards.toLocaleString()} {metrics.unit}
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                                metrics.totalMaterialCost > 0
+                                  ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40'
+                                  : 'text-slate-400 dark:text-zinc-500'
+                              }`}
+                            >
+                              Rs. {metrics.totalMaterialCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </div>
                         </TableCell>
 
                         {/* 8. Status Badge */}
@@ -2182,169 +2268,193 @@ export const CuttingListPage: React.FC = () => {
               </Table>
             </div>
 
-            {/* ── Touch-Friendly Production Batch Cards (Mobile & Tablet Viewports < 1024px) ── */}
-            <div className="block lg:hidden space-y-3.5">
+            {/* ── Compact Touch-Friendly Production Batch Cards (Mobile & Tablet Viewports < 1024px) ── */}
+            <div className="block lg:hidden space-y-2.5">
               {paginatedRecords.map((order) => {
                 const prods = getOrderProducts(order, productsList);
+                const m = computeCuttingMetrics(order);
+                const totalSentToLine = Number((order as any).lineSentQty || 0);
+                const hasUnassignedPieces = m.pieces > totalSentToLine && order.status !== 'CANCELLED' && order.status !== 'COMPLETED';
 
                 return (
                   <div
                     key={order.id}
-                    className="rounded-2xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-4 shadow-xs space-y-3 hover:border-slate-300 dark:hover:border-zinc-700 transition-all"
+                    className="rounded-2xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-3 shadow-xs space-y-2 hover:border-slate-300 dark:hover:border-zinc-700 transition-all"
                   >
-                    {/* Header: Batch # & Status */}
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditCuttingModal(order)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-900 dark:text-white font-mono font-bold text-xs transition-colors cursor-pointer border border-slate-200 dark:border-zinc-700 shadow-2xs"
-                        title="Edit Cutting"
-                      >
-                        <span>#{order.productionNo}</span>
-                        <Pencil className="w-3 h-3 text-slate-500" />
-                      </button>
+                    {/* Compact Header Row: #BatchNo + Timestamp on Left, Status Pill on Right */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditCuttingModal(order)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-900 dark:text-white font-mono font-bold text-xs transition-colors cursor-pointer border border-slate-200 dark:border-zinc-700"
+                          title="Edit Cutting"
+                        >
+                          <span>#{order.productionNo}</span>
+                          <Pencil className="w-2.5 h-2.5 text-slate-500" />
+                        </button>
+                        <div className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500 leading-tight mt-0.5">
+                          {formatSriLankaDateTime(order.productionDate || order.createdAt)}
+                        </div>
+                      </div>
 
                       <BatchStatusBadge status={order.status} isStockSynced={order.isStockSynced} />
                     </div>
 
-                    {/* Date & Time */}
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">
-                      <Clock className="size-3.5 text-slate-400" />
-                      <span>{formatSriLankaDateTime(order.productionDate || order.createdAt)}</span>
-                    </div>
-
-                    {/* Product (Thumbnails, Name, Variant & Qty Badges) */}
-                    <div className="space-y-2">
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">PRODUCT</span>
-                      <div className="space-y-2">
-                        {prods.map((p, pIdx) => (
-                          <div key={pIdx} className="flex items-center gap-2.5 min-w-0">
-                            {p.imageUrl ? (
+                    {/* Product Strip (No redundant label, no duplicate piece counts) */}
+                    <div className="space-y-1.5">
+                      {prods.map((p, pIdx) => (
+                        <div key={pIdx} className="flex items-center gap-2 min-w-0">
+                          <div className="size-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400 overflow-hidden relative">
+                            <Shirt className="size-4" />
+                            {p.imageUrl && (
                               <img
                                 src={p.imageUrl}
                                 alt={p.productName}
-                                className="size-9 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                                className="absolute inset-0 w-full h-full object-cover"
                                 onError={(e) => {
                                   (e.currentTarget as HTMLElement).style.display = 'none';
                                 }}
                               />
-                            ) : (
-                              <div className="size-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400">
-                                <Shirt className="size-4" />
-                              </div>
                             )}
-                            <div className="min-w-0 flex-1">
-                              <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                                 {p.productName}
                               </h4>
-                              <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                                {p.variantName && (
-                                  <Badge
-                                    variant="outline"
-                                    className="font-mono text-[9px] font-bold px-1.5 py-0 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 shrink-0"
-                                  >
-                                    {p.variantName}
-                                  </Badge>
-                                )}
-                                {p.plannedQty !== undefined && p.plannedQty > 0 && (
-                                  <Badge
-                                    variant="outline"
-                                    className="font-mono text-[9px] font-bold px-1.5 py-0 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 shrink-0"
-                                  >
-                                    Qty: {p.plannedQty}
-                                  </Badge>
-                                )}
-                              </div>
-                              <SizeBreakdownBadges sizeBreakdown={(p as any).sizeBreakdown} compact totalQty={p.plannedQty} />
+                              {p.variantName && (
+                                <Badge
+                                  variant="outline"
+                                  className="font-mono text-[9px] font-bold px-1.5 py-0 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 shrink-0"
+                                >
+                                  {p.variantName}
+                                </Badge>
+                              )}
                             </div>
+                            <SizeBreakdownBadges sizeBreakdown={(p as any).sizeBreakdown} compact />
                           </div>
-                        ))}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Compact Raw Material + Unit Price Strip */}
+                    {order.materialUsages && order.materialUsages.length > 0 && (
+                      <div className="space-y-1">
+                        {order.materialUsages.map((usage: any) => {
+                          const qty = Number(usage.netConsumedQty ?? usage.issuedQty ?? 0);
+                          const unit = usage.rawMaterial?.unit || 'YARDS';
+                          const unitPrice = Number(usage.unitPrice || usage.unitCost || usage.rawMaterial?.unitCostAverage || 0);
+                          return (
+                            <div
+                              key={usage.id}
+                              className="text-[11px] font-mono text-slate-700 dark:text-zinc-300 bg-slate-50 dark:bg-zinc-800/50 px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-zinc-800 whitespace-normal break-words leading-snug"
+                            >
+                              <span className="font-semibold text-slate-900 dark:text-white">{usage.rawMaterial?.name}</span>
+                              <span className="text-slate-400 mx-1">·</span>
+                              <span>{usage.piecesCount || 0} Roll{(usage.piecesCount || 0) !== 1 ? 's' : ''}</span>
+                              <span className="text-slate-400 mx-1">·</span>
+                              <span className="font-bold text-amber-700 dark:text-amber-400">{formatQty(qty)} {unit}</span>
+                              {unitPrice > 0 && (
+                                <span className="text-slate-500 dark:text-zinc-400">
+                                  {' '}@ Rs. {unitPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })}/{unit.toLowerCase().replace(/s$/, '')}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Single Compact 4-Column Metric Bar */}
+                    <div className="grid grid-cols-4 gap-1.5 px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200/60 dark:border-zinc-800 text-center font-mono">
+                      <div>
+                        <span className="text-[8.5px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Pcs</span>
+                        <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">{formatQty(m.pieces)}</span>
+                      </div>
+                      <div>
+                        <span className="text-[8.5px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Yd/Pc</span>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">{m.yardsPerPiece > 0 ? formatQty(m.yardsPerPiece) : '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[8.5px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Total</span>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                          Rs.{m.totalMaterialCost.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[8.5px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Cost/Pc</span>
+                        <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                          Rs.{m.costPerPiece.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Raw Material (Material name, Rolls, Units Qty) */}
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Raw Material</span>
-                      {order.materialUsages && order.materialUsages.length > 0 ? (
-                        <div className="space-y-1">
-                          {order.materialUsages.map((usage) => (
-                            <div key={usage.id} className="text-xs font-mono text-slate-700 dark:text-zinc-300 bg-slate-50 dark:bg-zinc-800/50 p-2 rounded-lg border border-slate-100 dark:border-zinc-800">
-                              <span className="font-semibold text-slate-900 dark:text-white">{usage.rawMaterial.name}</span>
-                              <span className="text-slate-400 mx-1.5">·</span>
-                              <span>{usage.piecesCount || 0} Rolls</span>
-                              <span className="text-slate-400 mx-1.5">·</span>
-                              <span className="font-bold text-slate-900 dark:text-white">{formatQty(usage.netConsumedQty)} {usage.rawMaterial.unit}</span>
-                            </div>
-                          ))}
-                        </div>
+                    {/* Unified Wash-Style Action Footer: [Primary] [History] [⋮] */}
+                    <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex items-center gap-2">
+                      {hasUnassignedPieces ? (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setSendToLineOrder(order);
+                            setIsSendToLineOpen(true);
+                          }}
+                          className="flex-1 h-9 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                          <span>Send to Line</span>
+                        </Button>
                       ) : (
-                        <span className="text-slate-400 font-mono text-xs">—</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenEditCuttingModal(order)}
+                          className="flex-1 h-9 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Edit Cutting</span>
+                        </Button>
                       )}
-                    </div>
 
-                    {/* Cutting Table Analytics: Pieces & Yards Metrics */}
-                    {(() => {
-                      const m = computeCuttingMetrics(order);
-                      return (
-                        <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200/60 dark:border-zinc-800 text-center font-mono">
-                          <div>
-                            <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Pieces</span>
-                            <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">{formatQty(m.pieces)} Pcs</span>
-                          </div>
-                          <div>
-                            <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Yards / Pc</span>
-                            <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{m.yardsPerPiece > 0 ? `${formatQty(m.yardsPerPiece)} ${m.unit}` : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-sans font-bold">Allocated (Yard)</span>
-                            <span className="text-xs font-bold text-amber-700 dark:text-amber-400">{formatQty(m.totalAllocatedYards)} {m.unit}</span>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedOrder(order);
+                          setIsDetailModalOpen(true);
+                        }}
+                        className="h-9 w-9 p-0 rounded-xl border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0 cursor-pointer"
+                        title="History & Audit Trail"
+                        aria-label="History & Audit Trail"
+                      >
+                        <Clock className="w-4 h-4" />
+                      </Button>
 
-                    {/* Action Footer: 3-Dots Menu Only */}
-                    <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex items-center justify-end">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
-                            className="h-7 px-2.5 rounded-lg text-xs gap-1 cursor-pointer"
+                            className="h-9 w-9 p-0 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0 cursor-pointer"
+                            aria-label="More Actions"
                           >
-                            <MoreVertical className="size-3.5" />
-                            <span>Actions</span>
+                            <MoreVertical className="size-4" />
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-xl">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSendToLineOrder(order);
-                              setIsSendToLineOpen(true);
-                            }}
-                            className="cursor-pointer gap-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 focus:text-indigo-600 focus:bg-indigo-50 dark:focus:bg-indigo-950/50"
-                          >
-                            <ArrowRight className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                            <span>Send to Line</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => handleOpenEditCuttingModal(order)}
-                            className="cursor-pointer gap-2 text-xs font-medium"
-                          >
-                            <Pencil className="w-4 h-4 text-amber-600" />
-                            <span>Edit Cutting</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSelectedOrder(order);
-                              setIsDetailModalOpen(true);
-                            }}
-                            className="cursor-pointer gap-2 text-xs font-medium"
-                          >
-                            <Eye className="w-4 h-4 text-blue-600" />
-                            <span>History</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
+                          {hasUnassignedPieces && (
+                            <>
+                              <DropdownMenuItem
+                                onClick={() => handleOpenEditCuttingModal(order)}
+                                className="cursor-pointer gap-2 text-xs font-medium"
+                              >
+                                <Pencil className="w-4 h-4 text-amber-600" />
+                                <span>Edit Cutting</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                            </>
+                          )}
                           <DropdownMenuItem
                             onClick={() => setOrderToDelete(order)}
                             className="cursor-pointer gap-2 text-xs font-medium text-rose-600 dark:text-rose-400 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/50"
@@ -2953,6 +3063,7 @@ export const CuttingListPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ProductionRowHoverPopover hovered={hoveredRow} disabled={isAnyModalOpen} />
     </div>
   );
 };

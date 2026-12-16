@@ -24,6 +24,10 @@ import { get, del } from '../lib/api';
 import { getProductImageUrl, formatQty } from '../lib/utils';
 import { toast } from 'react-toastify';
 import { BatchStatusBadge } from '../components/production/BatchStatusBadge';
+import {
+  useRowHoverPreview,
+  ProductionRowHoverPopover,
+} from '../components/production/ProductionRowHoverPreview';
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import {
   DropdownMenu,
@@ -608,6 +612,17 @@ export const LinePage: React.FC = () => {
   const [productsList, setProductsList] = useState<any[]>([]);
   const [isGeneratingWashReadyPdf, setIsGeneratingWashReadyPdf] = useState(false);
   const [isDailySewnReportOpen, setIsDailySewnReportOpen] = useState(false);
+
+  const isAnyModalOpen =
+    isSendToWashOpen ||
+    isLogSewnOpen ||
+    Boolean(batchToRollback) ||
+    isDetailModalOpen ||
+    isDailySewnReportOpen;
+
+  const { hoveredRow, handleRowMouseEnter, handleRowMouseLeave, dismissHoverPreview } = useRowHoverPreview({
+    disabled: isAnyModalOpen,
+  });
 
   // Product Combobox Options (indexed by Name, Style/SearchKey, Variant SKUs & Barcodes)
   const productFilterOptions: SearchableSelectOption[] = useMemo(() => [
@@ -1740,6 +1755,9 @@ export const LinePage: React.FC = () => {
                   return (
                     <TableRow
                       key={batch.id}
+                      onMouseEnter={(e) => handleRowMouseEnter(batch, e)}
+                      onMouseLeave={handleRowMouseLeave}
+                      onMouseDown={dismissHoverPreview}
                       className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer border-b border-slate-100 dark:border-zinc-800/80"
                       onClick={() => {
                         setDetailOrder(batch);
@@ -1793,7 +1811,7 @@ export const LinePage: React.FC = () => {
                                 )}
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate" title={p.productName}>
+                                    <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                                       {p.productName}
                                     </span>
                                     <Badge
@@ -1816,7 +1834,7 @@ export const LinePage: React.FC = () => {
                                     </Badge>
                                   </div>
                                   {p.sku && (
-                                    <span className="text-[10px] text-slate-400 truncate block font-mono">
+                                    <span className="text-[10px] text-slate-400 whitespace-normal break-words block font-mono">
                                       SKU: {p.sku}
                                     </span>
                                   )}
@@ -1840,26 +1858,38 @@ export const LinePage: React.FC = () => {
                       </TableCell>
 
                       {/* 4. Raw Material Cut */}
-                      <TableCell className="align-middle w-36">
-                        <div className="space-y-0.5">
+                      <TableCell className="align-middle min-w-[175px]">
+                        <div className="space-y-1">
                           {batch.materialUsages && batch.materialUsages.length > 0 ? (
-                            batch.materialUsages.slice(0, 2).map((u: any) => (
-                              <div key={u.id} className="text-xs text-slate-700 dark:text-zinc-300 truncate max-w-[150px]">
-                                <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                                  {u.rawMaterial?.name || 'Material'}
-                                </span>
-                                {' · '}
-                                <span className="font-mono text-amber-700 dark:text-amber-400 font-semibold">
-                                  {formatQty(u.netConsumedQty ?? u.issuedQty)} {u.rawMaterial?.unit || 'Units'}
-                                </span>
-                              </div>
-                            ))
+                            batch.materialUsages.slice(0, 2).map((u: any) => {
+                              const qty = Number(u.netConsumedQty ?? u.issuedQty ?? 0);
+                              const unit = u.rawMaterial?.unit || 'Units';
+                              const unitPrice = Number(u.unitPrice || u.unitCost || u.rawMaterial?.unitCostAverage || 0);
+                              return (
+                                <div key={u.id} className="text-xs text-slate-700 dark:text-zinc-300 whitespace-normal break-words leading-snug">
+                                  <div>
+                                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                                      {u.rawMaterial?.name || 'Material'}
+                                    </span>
+                                    {' · '}
+                                    <span className="font-mono text-amber-700 dark:text-amber-400 font-semibold">
+                                      {formatQty(qty)} {unit}
+                                    </span>
+                                  </div>
+                                  {unitPrice > 0 && (
+                                    <div className="text-[10px] font-mono text-slate-500 dark:text-zinc-400">
+                                      @ Rs. {unitPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })}/{unit.toLowerCase().replace(/s$/, '')}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
                           )}
                           {batch.materialUsages && batch.materialUsages.length > 2 && (
                             <span className="text-[10px] text-slate-400 block">
-                              +{batch.materialUsages.length - 2} more
+                              +{batch.materialUsages.length - 2} more (hover row for all)
                             </span>
                           )}
                         </div>
@@ -2016,8 +2046,8 @@ export const LinePage: React.FC = () => {
             </Table>
           </div>
 
-          {/* Mobile Card Layout (< 1024px) */}
-          <div className="block lg:hidden space-y-3.5">
+          {/* Compact Mobile Card Layout (< 1024px) */}
+          <div className="block lg:hidden space-y-2.5">
             {paginatedBatches.map((batch) => {
               const prods = getBatchProducts(batch, productsList);
               const {
@@ -2025,7 +2055,6 @@ export const LinePage: React.FC = () => {
                 sewnQty,
                 washSentQty,
                 washReadyQty,
-                remainingToWash,
                 sewnPct,
                 washPct,
                 isFilteredPeriod,
@@ -2035,11 +2064,11 @@ export const LinePage: React.FC = () => {
                 periodWashReadyQty,
               } = getBatchRowDisplay(batch);
 
-              // "Send to Wash" remains active and accessible as long as sentToLineQty > sentToWashQty for ANY product in the batch
               const hasRemainingToWash = prods.length > 0
                 ? prods.some((p) => p.sentToLineQty > p.sentToWashQty)
                 : (washSentQty < lineIntakeQty);
               const isLineDone = !hasRemainingToWash;
+              const needsSewn = sewnQty < lineIntakeQty;
 
               return (
                 <div
@@ -2048,40 +2077,44 @@ export const LinePage: React.FC = () => {
                     setDetailOrder(batch);
                     setIsDetailModalOpen(true);
                   }}
-                  className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-3 cursor-pointer"
+                  className="p-3 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-2 cursor-pointer"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold text-slate-900 dark:text-white px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800">
-                      #{batch.productionNo}
-                    </span>
+                  {/* Compact Header Row: #BatchNo + Timestamp on Left, Status Pill on Right */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 inline-block">
+                        #{batch.productionNo}
+                      </span>
+                      <div className="text-[10.5px] text-slate-400 font-mono leading-tight mt-0.5">
+                        {formatSriLankaDateTime(getLineIntakeTimestamp(batch))}
+                      </div>
+                    </div>
                     <BatchStatusBadge status={batch.status} isStockSynced={batch.isStockSynced} />
                   </div>
 
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    {formatSriLankaDateTime(getLineIntakeTimestamp(batch))}
-                  </p>
-
                   {/* Target Garment Products List */}
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {prods.map((p, idx) => (
-                      <div key={idx} className="flex items-center gap-2.5">
-                        {p.imageUrl ? (
-                          <img
-                            src={p.imageUrl}
-                            alt={p.productName}
-                            className="size-9 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
-                          />
-                        ) : (
-                          <div className="size-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400">
-                            <Shirt className="size-4" />
-                          </div>
-                        )}
+                      <div key={idx} className="flex items-center gap-2 min-w-0">
+                        <div className="size-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400 overflow-hidden relative">
+                          <Shirt className="size-4" />
+                          {p.imageUrl && (
+                            <img
+                              src={p.imageUrl}
+                              alt={p.productName}
+                              className="absolute inset-0 w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                             {p.productName}
                           </h4>
                           {p.sku && (
-                            <span className="text-[10px] text-slate-400 truncate block font-mono mt-0.5">
+                            <span className="text-[10px] text-slate-400 whitespace-normal break-words block font-mono">
                               SKU: {p.sku}
                             </span>
                           )}
@@ -2098,7 +2131,7 @@ export const LinePage: React.FC = () => {
                         <Badge
                           key={u.id}
                           variant="outline"
-                          className="font-mono text-[10px] px-1.5 py-0 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border-amber-200/80 dark:border-amber-900/50"
+                          className="font-mono text-[10px] px-1.5 py-0 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border-amber-200/80 dark:border-amber-900/50 whitespace-normal break-words"
                         >
                           {u.rawMaterial?.name || 'Material'}: {formatQty(u.netConsumedQty ?? u.issuedQty)} {u.rawMaterial?.unit || 'Units'}
                         </Badge>
@@ -2108,7 +2141,7 @@ export const LinePage: React.FC = () => {
 
                   {/* In-Period Activity Summary Badge when date range or Today filter is active */}
                   {isFilteredPeriod && (periodIntakeQty > 0 || periodSewnQty > 0 || periodWashQty > 0 || ['sewn', 'wash'].includes(selectedActivity)) && (
-                    <div className="flex items-center gap-1.5 flex-wrap p-2 rounded-xl bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200/60 dark:border-purple-900/40 text-[10px] font-mono">
+                    <div className="flex items-center gap-1.5 flex-wrap px-2 py-1 rounded-xl bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200/60 dark:border-purple-900/40 text-[10px] font-mono">
                       <span className="font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300">
                         Range:
                       </span>
@@ -2139,21 +2172,16 @@ export const LinePage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* 4-Metric Summary Grid (De-duplicated, with Wash Ready) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-xs">
+                  {/* Single Compact 4-Column Metric Bar */}
+                  <div className="grid grid-cols-4 gap-1.5 text-center px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-[11px]">
                     <div>
-                      <span className="text-[9px] uppercase font-bold text-slate-400 block">Line Intake</span>
+                      <span className="text-[8.5px] uppercase font-bold text-slate-400 block">Intake</span>
                       <span className="font-mono font-bold text-slate-800 dark:text-zinc-200">
-                        {lineIntakeQty} Pcs
+                        {lineIntakeQty}
                       </span>
-                      {isFilteredPeriod && (periodIntakeQty > 0 || selectedActivity === 'intake') && (
-                        <span className="block text-[9px] font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                          Range: +{periodIntakeQty}
-                        </span>
-                      )}
                     </div>
                     <div>
-                      <span className={`text-[9px] uppercase font-bold block ${
+                      <span className={`text-[8.5px] uppercase font-bold block ${
                         sewnPct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-purple-600 dark:text-purple-400'
                       }`}>
                         Sewn
@@ -2161,55 +2189,44 @@ export const LinePage: React.FC = () => {
                       <span className={`font-mono font-bold ${
                         sewnPct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-purple-600 dark:text-purple-400'
                       }`}>
-                        {sewnQty} Pcs
+                        {sewnQty}
                       </span>
-                      {isFilteredPeriod && (periodSewnQty > 0 || selectedActivity === 'sewn') && (
-                        <span className="block text-[9px] font-mono font-semibold text-purple-600 dark:text-purple-400">
-                          Range: +{periodSewnQty}
-                        </span>
-                      )}
                     </div>
                     <div>
-                      <span className={`text-[9px] uppercase font-bold block ${
+                      <span className={`text-[8.5px] uppercase font-bold block ${
                         washReadyQty > 0
                           ? 'text-teal-600 dark:text-teal-400'
                           : 'text-slate-400 dark:text-zinc-500'
                       }`}>
-                        Wash Ready
+                        Wash Rdy
                       </span>
                       <span className={`font-mono font-bold ${
                         washReadyQty > 0
                           ? 'text-teal-600 dark:text-teal-400'
                           : 'text-slate-500 dark:text-zinc-400'
                       }`}>
-                        {washReadyQty.toLocaleString()} Pcs
+                        {washReadyQty.toLocaleString()}
                       </span>
                       {isFilteredPeriod && periodWashReadyQty > 0 && (
-                        <span className="block text-[9px] font-mono font-semibold text-teal-600 dark:text-teal-400">
-                          Range: +{periodWashReadyQty.toLocaleString()}
+                        <span className="block text-[8.5px] font-mono font-semibold text-teal-600 dark:text-teal-400">
+                          +{periodWashReadyQty.toLocaleString()}
                         </span>
                       )}
                     </div>
                     <div>
-                      <span className="text-[9px] uppercase font-bold text-cyan-600 dark:text-cyan-400 block">Sent to Wash</span>
+                      <span className="text-[8.5px] uppercase font-bold text-cyan-600 dark:text-cyan-400 block">In Wash</span>
                       <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
-                        {washSentQty} Pcs
+                        {washSentQty}
                       </span>
-                      {isFilteredPeriod && (periodWashQty > 0 || selectedActivity === 'wash') && (
-                        <span className="block text-[9px] font-mono font-semibold text-cyan-600 dark:text-cyan-400">
-                          Range: +{periodWashQty}
-                        </span>
-                      )}
                     </div>
                   </div>
 
-                  {/* Dual Stacked Progress Bars Identical to Desktop */}
-                  <div className="space-y-2">
-                    {/* 1. Daily Sewn Progress */}
-                    <div className="space-y-1">
+                  {/* Compact Stacked Progress Bars */}
+                  <div className="space-y-1.5">
+                    <div className="space-y-0.5">
                       <div className="flex items-center justify-between text-[10px] font-mono leading-tight">
                         <span className="font-bold text-purple-700 dark:text-purple-300">
-                          Sewn: {sewnQty} / {lineIntakeQty} Pcs
+                          Sewn: {sewnQty}/{lineIntakeQty}
                         </span>
                         <span className="text-purple-600 dark:text-purple-400 font-bold">{sewnPct}%</span>
                       </div>
@@ -2223,11 +2240,10 @@ export const LinePage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* 2. Wash Forwarding Progress */}
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex items-center justify-between text-[10px] font-mono leading-tight">
                         <span className="font-semibold text-cyan-700 dark:text-cyan-300">
-                          Wash: {washSentQty} / {lineIntakeQty} Pcs
+                          Wash: {washSentQty}/{lineIntakeQty}
                         </span>
                         <span className="text-cyan-600 dark:text-cyan-400 font-bold">{washPct}%</span>
                       </div>
@@ -2240,49 +2256,72 @@ export const LinePage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex items-center justify-end" onClick={(e) => e.stopPropagation()}>
+                  {/* Unified Wash-Style Action Footer: [Primary] [History] [⋮] */}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    {needsSewn ? (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setLogSewnBatch(batch);
+                          setShowLogSewnSelector(false);
+                          setIsLogSewnOpen(true);
+                        }}
+                        className="flex-1 h-9 text-xs bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Shirt className="w-3.5 h-3.5" />
+                        <span>Log Sewn</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={isLineDone}
+                        onClick={() => handleOpenSendToWash(batch)}
+                        className="flex-1 h-9 text-xs bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Waves className="w-3.5 h-3.5" />
+                        <span>{isLineDone ? 'Sent to Wash' : 'Send to Wash'}</span>
+                      </Button>
+                    )}
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setDetailOrder(batch);
+                        setIsDetailModalOpen(true);
+                      }}
+                      className="h-9 w-9 p-0 rounded-xl border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0 cursor-pointer"
+                      title="History & Audit Trail"
+                      aria-label="History & Audit Trail"
+                    >
+                      <Clock className="w-4 h-4" />
+                    </Button>
+
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
-                          className="h-7 px-2.5 rounded-lg text-xs gap-1 cursor-pointer"
+                          className="h-9 w-9 p-0 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0 cursor-pointer"
+                          aria-label="More Actions"
                         >
-                          <MoreVertical className="size-3.5" />
-                          <span>Actions</span>
+                          <MoreVertical className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-xl">
-                        <DropdownMenuItem
-                          disabled={isLineDone}
-                          onClick={() => handleOpenSendToWash(batch)}
-                          className="cursor-pointer gap-2 text-xs font-semibold text-cyan-600 dark:text-cyan-400 focus:text-cyan-600 focus:bg-cyan-50 dark:focus:bg-cyan-950/50"
-                        >
-                          <Waves className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                          <span>Send to Wash</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setLogSewnBatch(batch);
-                            setShowLogSewnSelector(false);
-                            setIsLogSewnOpen(true);
-                          }}
-                          className="cursor-pointer gap-2 text-xs font-semibold text-purple-600 dark:text-purple-400 focus:text-purple-600 focus:bg-purple-50 dark:focus:bg-purple-950/50"
-                        >
-                          <Shirt className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                          <span>Log Daily Sewn</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setDetailOrder(batch);
-                            setIsDetailModalOpen(true);
-                          }}
-                          className="cursor-pointer gap-2 text-xs font-medium"
-                        >
-                          <Eye className="w-4 h-4 text-blue-600" />
-                          <span>History</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
+                        {needsSewn && !isLineDone && (
+                          <>
+                            <DropdownMenuItem
+                              onClick={() => handleOpenSendToWash(batch)}
+                              className="cursor-pointer gap-2 text-xs font-semibold text-cyan-600 dark:text-cyan-400 focus:text-cyan-600 focus:bg-cyan-50 dark:focus:bg-cyan-950/50"
+                            >
+                              <Waves className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                              <span>Send to Wash</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                          </>
+                        )}
                         <DropdownMenuItem
                           onClick={() => setBatchToRollback(batch)}
                           className="cursor-pointer gap-2 text-xs font-medium text-rose-600 dark:text-rose-400 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/50"
@@ -2398,6 +2437,7 @@ export const LinePage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ProductionRowHoverPopover hovered={hoveredRow} disabled={isAnyModalOpen} />
     </div>
   );
 };

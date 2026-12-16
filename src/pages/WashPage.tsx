@@ -39,6 +39,10 @@ import { get, post, del } from '../lib/api';
 import { getProductImageUrl, getCurrentLocalDateTime } from '../lib/utils';
 import { toast } from 'react-toastify';
 import { BatchStatusBadge } from '../components/production/BatchStatusBadge';
+import {
+  useRowHoverPreview,
+  ProductionRowHoverPopover,
+} from '../components/production/ProductionRowHoverPreview';
 import { StageViewToggle, type StageViewMode } from '../components/production/StageViewToggle';
 import {
   DropdownMenu,
@@ -304,6 +308,15 @@ export const WashPage: React.FC = () => {
   // Rollback / Delete Wash Stage
   const [batchToRollbackWash, setBatchToRollbackWash] = useState<any | null>(null);
   const [isRollingBackWash, setIsRollingBackWash] = useState(false);
+
+  const isAnyModalOpen =
+    isLogWashModalOpen ||
+    isDetailModalOpen ||
+    Boolean(batchToRollbackWash);
+
+  const { hoveredRow, handleRowMouseEnter, handleRowMouseLeave, dismissHoverPreview } = useRowHoverPreview({
+    disabled: isAnyModalOpen,
+  });
 
   const handleConfirmRollbackWash = async () => {
     if (!batchToRollbackWash) return;
@@ -1065,6 +1078,9 @@ export const WashPage: React.FC = () => {
                   return (
                     <TableRow
                       key={batch.id}
+                      onMouseEnter={(e) => handleRowMouseEnter(batch, e)}
+                      onMouseLeave={handleRowMouseLeave}
+                      onMouseDown={dismissHoverPreview}
                       className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer border-b border-slate-100 dark:border-zinc-800/80"
                       onClick={() => {
                         setDetailOrder(batch);
@@ -1116,7 +1132,7 @@ export const WashPage: React.FC = () => {
                               )}
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate" title={p.productName}>
+                                  <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                                     {p.productName}
                                   </span>
                                   <Badge
@@ -1139,7 +1155,7 @@ export const WashPage: React.FC = () => {
                                   </Badge>
                                 </div>
                                 {p.sku && (
-                                  <span className="text-[10px] text-slate-400 truncate block font-mono">
+                                  <span className="text-[10px] text-slate-400 whitespace-normal break-words block font-mono">
                                     SKU: {p.sku}
                                   </span>
                                 )}
@@ -1259,8 +1275,8 @@ export const WashPage: React.FC = () => {
             </Table>
           </div>
 
-          {/* Mobile Cards (< 1024px) */}
-          <div className="block lg:hidden space-y-3">
+          {/* Compact Mobile Cards (< 1024px) */}
+          <div className="block lg:hidden space-y-2.5">
             {paginatedBatches.map((batch) => {
               const prods = getBatchProducts(batch);
               const prodsTotalSent = prods.reduce((sum, p) => sum + p.totalSent, 0);
@@ -1274,80 +1290,74 @@ export const WashPage: React.FC = () => {
               return (
                 <div
                   key={batch.id}
-                  className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-3"
+                  className="p-3 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-2"
                 >
-                  {/* Card Header */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                  {/* Compact Header Row: #BatchNo + Timestamp on Left, Status Pill on Right */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
                       <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
                         #{batch.productionNo}
                       </span>
+                      <div className="text-[10.5px] text-slate-400 font-mono leading-tight mt-0.5">
+                        {formatSriLankaDateTime(getBatchWashIntakeDate(batch))}
+                      </div>
                     </div>
                     <BatchStatusBadge status={batch.status} isStockSynced={batch.isStockSynced} />
                   </div>
 
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    {formatSriLankaDateTime(getBatchWashIntakeDate(batch))}
-                  </p>
-
-                  {/* Garment Details / Products List */}
-                  <div className="space-y-2">
+                  {/* Garment Details / Products List (De-duplicated — no repeated Sent/Washed/Rem subline) */}
+                  <div className="space-y-1.5">
                     {prods.map((p, idx) => (
-                      <div key={idx} className="flex items-center gap-2.5">
-                        {p.imageUrl ? (
-                          <img
-                            src={p.imageUrl}
-                            alt={p.productName}
-                            className="size-9 rounded-lg object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
-                          />
-                        ) : (
-                          <div className="size-9 rounded-lg bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-900/50 flex items-center justify-center shrink-0 text-cyan-600 dark:text-cyan-400">
-                            <Shirt className="size-4" />
-                          </div>
-                        )}
+                      <div key={idx} className="flex items-center gap-2 min-w-0">
+                        <div className="size-8 rounded-lg bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-900/50 flex items-center justify-center shrink-0 text-cyan-600 dark:text-cyan-400 overflow-hidden relative">
+                          <Shirt className="size-4" />
+                          {p.imageUrl && (
+                            <img
+                              src={p.imageUrl}
+                              alt={p.productName}
+                              className="absolute inset-0 w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                             {p.productName}
                           </h4>
-                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                            <span className="text-[10px] text-blue-600 font-bold">Sent: {p.totalSent}</span>
-                            <span className="text-slate-300">·</span>
-                            <span className="text-[10px] text-emerald-600 font-bold">Washed: +{p.alreadyWashed}</span>
-                            <span className="text-slate-300">·</span>
-                            <span className="text-[10px] text-amber-600 font-bold">Rem: {p.remaining}</span>
-                          </div>
                           <SizeBreakdownBadges sizeBreakdown={p.sizeBreakdown} compact />
                         </div>
                       </div>
                     ))}
                   </div>
 
-                  {/* Metrics Row */}
-                  <div className="grid grid-cols-3 gap-2 text-center p-2 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-xs">
+                  {/* Single Compact 3-Column Metrics Bar */}
+                  <div className="grid grid-cols-3 gap-1.5 text-center px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-[11px]">
                     <div>
-                      <span className="text-[9px] uppercase font-bold text-slate-400 block">Sent</span>
+                      <span className="text-[8.5px] uppercase font-bold text-slate-400 block">Sent</span>
                       <span className="font-mono font-bold text-slate-800 dark:text-zinc-200">
                         {sent} Pcs
                       </span>
                     </div>
                     <div>
-                      <span className="text-[9px] uppercase font-bold text-emerald-600 block">Washed</span>
+                      <span className="text-[8.5px] uppercase font-bold text-emerald-600 block">Washed</span>
                       <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
                         +{washed} Pcs
                       </span>
                     </div>
                     <div>
-                      <span className="text-[9px] uppercase font-bold text-amber-600 block">Remaining</span>
+                      <span className="text-[8.5px] uppercase font-bold text-amber-600 block">Remaining</span>
                       <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
                         {remaining} Pcs
                       </span>
                     </div>
                   </div>
 
-                  {/* Progress Bar */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                      <span>Washing Treatment Completion</span>
+                  {/* Compact Progress Bar */}
+                  <div className="space-y-0.5 py-0.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono leading-tight">
+                      <span>Washing Treatment</span>
                       <span className="font-bold text-slate-700 dark:text-zinc-300">{percent}%</span>
                     </div>
                     <div className="h-1.5 w-full bg-slate-100 dark:bg-zinc-800 rounded-full overflow-hidden">
@@ -1358,12 +1368,12 @@ export const WashPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Action Buttons */}
-                  <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                  {/* Unified Wash-Style Action Footer: [Primary] [History] [⋮] */}
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-zinc-800" onClick={(e) => e.stopPropagation()}>
                     <Button
                       size="sm"
                       onClick={() => handleOpenLogWashModal(batch)}
-                      className="flex-1 h-8 text-xs bg-cyan-600 hover:bg-cyan-700 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                      className="flex-1 h-9 text-xs bg-cyan-600 hover:bg-cyan-700 text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
                     >
                       <Package className="w-3.5 h-3.5" />
                       <span>Send to Stock</span>
@@ -1376,44 +1386,26 @@ export const WashPage: React.FC = () => {
                         setDetailOrder(batch);
                         setIsDetailModalOpen(true);
                       }}
-                      className="h-8 w-8 p-0 rounded-xl border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0 cursor-pointer shadow-xs"
+                      className="h-9 w-9 p-0 rounded-xl border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0 cursor-pointer shadow-xs"
                       title="View Cutting History"
                       aria-label="View Cutting History"
                     >
-                      <Clock className="w-3.5 h-3.5" />
+                      <Clock className="w-4 h-4" />
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-8 w-8 p-0 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 cursor-pointer shrink-0"
+                          className="h-9 w-9 p-0 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 cursor-pointer shrink-0"
                         >
                           <MoreVertical className="w-4 h-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-52">
-                        <DropdownMenuItem
-                          onClick={() => handleOpenLogWashModal(batch)}
-                          className="cursor-pointer gap-2"
-                        >
-                          <Package className="w-4 h-4 text-cyan-600" />
-                          <span>Send to Stock</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setDetailOrder(batch);
-                            setIsDetailModalOpen(true);
-                          }}
-                          className="cursor-pointer gap-2"
-                        >
-                          <Clock className="w-4 h-4 text-slate-500" />
-                          <span>History</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
+                      <DropdownMenuContent align="end" className="w-52 rounded-xl shadow-xl">
                         <DropdownMenuItem
                           onClick={() => setBatchToRollbackWash(batch)}
-                          className="cursor-pointer gap-2 text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/30"
+                          className="cursor-pointer gap-2 text-xs font-medium text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/30"
                         >
                           <Trash2 className="w-4 h-4 text-rose-600" />
                           <span>Delete (Rollback to Line)</span>
@@ -1548,14 +1540,11 @@ export const WashPage: React.FC = () => {
                                     </div>
                                   )}
                                   <div className="min-w-0 flex-1">
-                                    <h5
-                                      className="text-xs font-bold text-slate-900 dark:text-white truncate whitespace-nowrap"
-                                      title={p.productName}
-                                    >
+                                    <h5 className="text-xs font-bold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
                                       {p.productName}
                                     </h5>
                                     {p.sku && (
-                                      <span className="text-[10px] text-slate-500 dark:text-zinc-400 block mt-0.5 font-mono truncate">
+                                      <span className="text-[10px] text-slate-500 dark:text-zinc-400 block mt-0.5 font-mono whitespace-normal break-words">
                                         SKU: {p.sku}
                                       </span>
                                     )}
@@ -1839,6 +1828,7 @@ export const WashPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ProductionRowHoverPopover hovered={hoveredRow} disabled={isAnyModalOpen} />
     </div>
   );
 };

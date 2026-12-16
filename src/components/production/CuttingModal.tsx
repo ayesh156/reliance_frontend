@@ -42,6 +42,7 @@ export interface MaterialInputRow {
   rawMaterialId: string;
   piecesCount: number | '';
   issuedQty: number | '';
+  unitPrice: number | '';
   priorPiecesCount?: number;
   priorIssuedQty?: number;
 }
@@ -109,6 +110,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
       rawMaterialId: '',
       piecesCount: 1,
       issuedQty: '',
+      unitPrice: '',
     },
   ]);
   const [targetProducts, setTargetProducts] = useState<TargetProductRow[]>([
@@ -271,11 +273,21 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                   ? usage.quantity
                   : (usage.allocatedYards ?? editingOrder.allocatedYards ?? editingOrder.yaraAllocated ?? '');
 
+              const resolvedUnitPrice =
+                usage.unitPrice !== undefined && usage.unitPrice !== null && Number(usage.unitPrice) > 0
+                  ? Number(usage.unitPrice)
+                  : usage.unitCost !== undefined && usage.unitCost !== null && Number(usage.unitCost) > 0
+                    ? Number(usage.unitCost)
+                    : usage.rawMaterial?.unitCostAverage
+                      ? Number(usage.rawMaterial.unitCostAverage)
+                      : '';
+
               return {
                 rowId: `mat-${idx}-${usage.id || Date.now()}`,
                 rawMaterialId: String(usage.rawMaterialId || usage.materialId || ''),
                 piecesCount: pieces,
                 issuedQty: issued,
+                unitPrice: resolvedUnitPrice,
                 priorPiecesCount: pieces,
                 priorIssuedQty: issued !== '' ? Number(issued) : undefined,
               };
@@ -288,6 +300,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
               rawMaterialId: '',
               piecesCount: 1,
               issuedQty: '',
+              unitPrice: '',
             },
           ]);
         }
@@ -342,6 +355,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
             rawMaterialId: '',
             piecesCount: 1,
             issuedQty: '',
+            unitPrice: '',
           },
         ]);
         setTargetProducts([
@@ -444,6 +458,7 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
         rawMaterialId: '',
         piecesCount: 1,
         issuedQty: '',
+        unitPrice: '',
       },
     ]);
   };
@@ -459,7 +474,16 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
   ) => {
     setMaterials((prev) => {
       const next = [...prev];
-      next[index] = { ...next[index], [field]: value };
+      const updatedRow: MaterialInputRow = { ...next[index], [field]: value };
+
+      // Auto-fill unitPrice from selected material's weighted average cost / unitPrice when material changes
+      if (field === 'rawMaterialId') {
+        const matchedMat = localMaterialsList.find((m) => m.id === Number(value));
+        const defaultPrice = Number(matchedMat?.unitPrice ?? matchedMat?.costPrice ?? matchedMat?.unitCostAverage ?? 0);
+        updatedRow.unitPrice = defaultPrice > 0 ? defaultPrice : '';
+      }
+
+      next[index] = updatedRow;
       return next;
     });
   };
@@ -577,6 +601,10 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
 
         const piecesVal = m.piecesCount !== '' ? Math.max(1, Number(m.piecesCount)) : 1;
         const issuedVal = Number(m.issuedQty);
+        const unitPriceVal =
+          m.unitPrice !== '' && m.unitPrice !== undefined && !isNaN(Number(m.unitPrice))
+            ? Number(m.unitPrice)
+            : undefined;
 
         return {
           materialId: Number(m.rawMaterialId),
@@ -585,6 +613,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
           piecesCount: piecesVal,
           cuttingQty: issuedVal,
           issuedQty: issuedVal,
+          unitPrice: unitPriceVal,
+          unitCost: unitPriceVal,
           returnedQty: initialUsage ? initialUsage.returnedQty : 0,
           returnReason: initialUsage ? initialUsage.returnReason : null,
         };
@@ -817,6 +847,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                     matRow.priorPiecesCount !== undefined ? String(matRow.priorPiecesCount) : '1';
                   const qtyPlaceholder =
                     matRow.priorIssuedQty !== undefined ? String(matRow.priorIssuedQty) : '0.00';
+                  const unitPriceNum = Number(matRow.unitPrice) || 0;
+                  const lineCost = Math.round(enteredQty * unitPriceNum * 100) / 100;
 
                   return (
                     <div
@@ -827,8 +859,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           : 'bg-white dark:bg-zinc-950 border-slate-200/90 dark:border-zinc-800 shadow-2xs'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="flex items-center justify-center size-5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] font-bold font-mono">
                             {idx + 1}
                           </span>
@@ -843,22 +875,29 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           )}
                         </div>
 
-                        {materials.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveMaterialRow(idx)}
-                            className="text-slate-400 hover:text-rose-600 transition-colors cursor-pointer p-1 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            title="Remove material line"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {lineCost > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 font-mono text-[10px] font-bold">
+                              Line Cost: Rs. {lineCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
+                          {materials.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMaterialRow(idx)}
+                              className="text-slate-400 hover:text-rose-600 transition-colors cursor-pointer p-1 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              title="Remove material line"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Reordered input columns: 1) Material select (left), 2) Units Qty (middle), 3) Rolls count (right) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                        {/* 1. Material (Left - 6 cols) */}
-                        <div className="sm:col-span-6 space-y-1">
+                      {/* Responsive 4-column input row: Material, Quantity, Unit Price (Rs.), Rolls Count */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                        {/* 1. Material (Left - 5 cols on lg) */}
+                        <div className="lg:col-span-5 space-y-1">
                           <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
                             Material <span className="text-rose-500">*</span>
                           </label>
@@ -886,8 +925,8 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           />
                         </div>
 
-                        {/* 2. Quantity (Yard) (Middle - 3 cols) */}
-                        <div className="sm:col-span-3 space-y-1">
+                        {/* 2. Quantity (Yard) (3 cols on lg) */}
+                        <div className="lg:col-span-3 space-y-1">
                           <div className="flex items-center justify-between">
                             <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
                               Quantity (Yard) <span className="text-rose-500">*</span>
@@ -926,8 +965,30 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                           </div>
                         </div>
 
-                        {/* 3. Rolls (Right - 3 cols) */}
-                        <div className="sm:col-span-3 space-y-1">
+                        {/* 3. Unit Price (Rs.) (2 cols on lg) */}
+                        <div className="lg:col-span-2 space-y-1">
+                          <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
+                            Unit Price (Rs.)
+                          </label>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            placeholder="0.00"
+                            value={matRow.unitPrice}
+                            onChange={(e) =>
+                              handleMaterialChange(
+                                idx,
+                                'unitPrice',
+                                e.target.value === '' ? '' : parseFloat(e.target.value)
+                              )
+                            }
+                            className="h-9 text-xs font-mono"
+                          />
+                        </div>
+
+                        {/* 4. Rolls (Right - 2 cols on lg) */}
+                        <div className="lg:col-span-2 space-y-1">
                           <label className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
                             Rolls Count
                           </label>
@@ -951,6 +1012,56 @@ export const CuttingModal: React.FC<CuttingModalProps> = ({
                   );
                 })}
               </div>
+
+              {/* Live Cost Summary Bar (Total Yards, Cut Pieces, Material Cost, Cost / Pc) */}
+              {(() => {
+                const liveTotalYards = materials.reduce((sum, row) => sum + (Number(row.issuedQty) || 0), 0);
+                const liveTotalCutPieces = targetProducts.reduce((sum, tp) => sum + (Number(tp.cutQty) || 0), 0);
+                const liveTotalMaterialCost = materials.reduce((sum, row) => {
+                  const qty = Number(row.issuedQty) || 0;
+                  const price = Number(row.unitPrice) || 0;
+                  return sum + qty * price;
+                }, 0);
+                const liveCostPerPiece = liveTotalCutPieces > 0 ? liveTotalMaterialCost / liveTotalCutPieces : 0;
+
+                if (liveTotalYards <= 0 && liveTotalMaterialCost <= 0) return null;
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    <div className="px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 text-xs font-mono">
+                      <span className="block text-[10px] font-sans font-semibold text-amber-800 dark:text-amber-300 uppercase tracking-wider">
+                        Total Yards
+                      </span>
+                      <span className="font-bold text-amber-700 dark:text-amber-200">
+                        {formatQty2(liveTotalYards)} YARDS
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 rounded-xl bg-slate-100/80 dark:bg-zinc-800/70 border border-slate-200/80 dark:border-zinc-700/60 text-xs font-mono">
+                      <span className="block text-[10px] font-sans font-semibold text-slate-600 dark:text-zinc-400 uppercase tracking-wider">
+                        Total Cut Pieces
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {liveTotalCutPieces.toLocaleString()} Pcs
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs font-mono">
+                      <span className="block text-[10px] font-sans font-semibold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider">
+                        Total Material Cost
+                      </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-200">
+                        Rs. {liveTotalMaterialCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-xs font-mono">
+                      <span className="block text-[10px] font-sans font-semibold text-indigo-800 dark:text-indigo-300 uppercase tracking-wider">
+                        Fabric Cost / Pc
+                      </span>
+                      <span className="font-bold text-indigo-700 dark:text-indigo-200">
+                        Rs. {liveCostPerPiece.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / Pc
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* ═════════════════════════════════════════════════════════════════

@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useUrlFilterSync, getInitialDateRangeFromUrl, formatDateForUrl } from '../hooks/useUrlFilterSync';
+import {
+  useRowHoverPreview,
+  ProductionRowHoverPopover,
+} from '../components/production/ProductionRowHoverPreview';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import {
@@ -106,6 +110,12 @@ export const FinishingPage: React.FC = () => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
   const [logToDelete, setLogToDelete] = useState<FinishingLogItem | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  const isAnyModalOpen = isModalOpen || deleteDialogOpen;
+
+  const { hoveredRow, handleRowMouseEnter, handleRowMouseLeave, dismissHoverPreview } = useRowHoverPreview({
+    disabled: isAnyModalOpen,
+  });
 
   const [searchParams] = useSearchParams();
 
@@ -844,6 +854,9 @@ export const FinishingPage: React.FC = () => {
                     return (
                       <TableRow
                         key={log.id}
+                        onMouseEnter={(e) => handleRowMouseEnter(log, e, 'finishingLog')}
+                        onMouseLeave={handleRowMouseLeave}
+                        onMouseDown={dismissHoverPreview}
                         className="border-b border-slate-100 dark:border-zinc-800/80 hover:bg-slate-50/60 dark:hover:bg-zinc-900/40 transition-colors"
                       >
                         {/* Column 1: Date & Time */}
@@ -869,12 +882,12 @@ export const FinishingPage: React.FC = () => {
                                 <Shirt className="size-4" />
                               </div>
                             )}
-                            <div className="min-w-0 truncate">
-                              <span className="font-semibold text-xs text-slate-900 dark:text-zinc-100 truncate block">
+                            <div className="min-w-0">
+                              <span className="font-semibold text-xs text-slate-900 dark:text-zinc-100 whitespace-normal break-words leading-snug block">
                                 {log.product?.name || `Product #${log.productId}`}
                               </span>
                               {log.product?.variants && log.product.variants.length > 0 && (
-                                <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono truncate block">
+                                <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono whitespace-normal break-words block">
                                   SKU: {log.product.variants[0].sku}
                                 </span>
                               )}
@@ -947,8 +960,8 @@ export const FinishingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 2. Mobile Clean Modern Card View (< md: 768px) */}
-          <div className="block md:hidden space-y-3">
+          {/* 2. Compact Mobile Card View (< md: 768px) */}
+          <div className="block md:hidden space-y-2.5">
             {paginatedLogs.map((log) => {
               const isIronAction = log.actionType === 'IRON';
               const rawImg = log.product?.images?.[0]?.imageUrl;
@@ -957,104 +970,111 @@ export const FinishingPage: React.FC = () => {
               return (
                 <div
                   key={log.id}
-                  className="p-3.5 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-3 transition-shadow hover:shadow-sm"
+                  className="p-3 rounded-2xl bg-white dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-2 transition-shadow hover:shadow-sm"
                 >
-                  {/* Top Row: Product Thumbnail, Title, Variant SKU & Action Badge */}
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {resolvedImg ? (
-                        <img
-                          src={resolvedImg}
-                          alt={log.product?.name || 'Product'}
-                          loading="lazy"
-                          className="size-11 rounded-xl object-cover border border-slate-200 dark:border-zinc-800 shrink-0 bg-slate-50 dark:bg-zinc-900"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <div className="size-11 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-900 flex items-center justify-center shrink-0 text-slate-400">
-                          <Shirt className="size-5" />
-                        </div>
-                      )}
+                  {/* Compact Top Row: Product Thumbnail + Title/SKU + Action Badge */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="size-9 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-900 flex items-center justify-center shrink-0 text-slate-400 overflow-hidden relative">
+                        <Shirt className="size-4" />
+                        {resolvedImg && (
+                          <img
+                            src={resolvedImg}
+                            alt={log.product?.name || 'Product'}
+                            loading="lazy"
+                            className="absolute inset-0 w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = 'none';
+                            }}
+                          />
+                        )}
+                      </div>
                       <div className="min-w-0">
-                        <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-zinc-100 truncate">
+                        <h4 className="font-bold text-xs text-slate-900 dark:text-zinc-100 whitespace-normal break-words leading-snug">
                           {log.product?.name || `Product #${log.productId}`}
                         </h4>
                         {log.product?.variants && log.product.variants.length > 0 ? (
-                          <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono truncate block mt-0.5">
-                            SKU: {log.product.variants[0].sku}
+                          <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono whitespace-normal break-words block">
+                            #{log.id} · SKU: {log.product.variants[0].sku}
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono truncate block mt-0.5">
-                            ID: #{log.productId}
+                          <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono whitespace-normal break-words block">
+                            Record #{log.id}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Action Badge */}
                     <div className="shrink-0">
                       {isIronAction ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/50">
-                          <Shirt className="size-3" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200/80 dark:border-blue-900/50">
+                          <Shirt className="size-2.5" />
                           <span>IRON</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/50">
-                          <Package className="size-3" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/50">
+                          <Package className="size-2.5" />
                           <span>PACK</span>
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Quantity & Date/Time Metrics Bar */}
-                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-xs">
+                  {/* Single Compact 2-Column Metric Bar */}
+                  <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 text-xs items-center">
                     <div>
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
-                        Quantity
+                      <span className="text-[8.5px] uppercase font-bold text-slate-400 block">Quantity</span>
+                      <span className="font-mono font-bold text-xs text-slate-900 dark:text-zinc-100">
+                        {log.quantity.toLocaleString()} Pcs
                       </span>
-                      <span className="font-mono font-bold text-sm text-slate-900 dark:text-zinc-100">
-                        {log.quantity.toLocaleString()}
-                      </span>{' '}
-                      <span className="text-[11px] text-slate-500 dark:text-zinc-400">Pcs</span>
                     </div>
                     <div className="text-right">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
-                        Date &amp; Time
-                      </span>
-                      <span className="font-mono text-xs text-slate-700 dark:text-zinc-300 block">
+                      <span className="text-[8.5px] uppercase font-bold text-slate-400 block">Date &amp; Time</span>
+                      <span className="font-mono text-[10.5px] text-slate-700 dark:text-zinc-300 block">
                         {formatSriLankaDateTime(log.date || log.createdAt)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Card Footer: Record identifier and 3-dots Action Menu */}
-                  <div className="flex items-center justify-between pt-0.5 text-xs">
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      Record #{log.id}
-                    </span>
+                  {/* Unified Wash-Style Action Footer: [Primary] [Edit/Details] [⋮] */}
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-zinc-800">
+                    <Button
+                      size="sm"
+                      onClick={() => (isIronAction ? handleOpenAddPacked() : handleOpenAddIroned())}
+                      className={`flex-1 h-9 text-xs text-white font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-xs cursor-pointer ${
+                        isIronAction
+                          ? 'bg-emerald-600 hover:bg-emerald-700'
+                          : 'bg-blue-600 hover:bg-blue-700'
+                      }`}
+                    >
+                      {isIronAction ? <Package className="w-3.5 h-3.5" /> : <Shirt className="w-3.5 h-3.5" />}
+                      <span>{isIronAction ? 'Pack to Stock' : 'Log Ironed'}</span>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenEdit(log)}
+                      className="h-9 w-9 p-0 rounded-xl border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0 cursor-pointer"
+                      title="Edit Record"
+                      aria-label="Edit Record"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </Button>
+
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           aria-label="Finishing Actions"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 transition-colors cursor-pointer text-xs font-medium"
+                          className="h-9 w-9 p-0 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0 cursor-pointer"
                         >
-                          <MoreVertical className="size-3.5" />
-                          <span>Actions</span>
-                        </button>
+                          <MoreVertical className="size-4" />
+                        </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-40 rounded-xl shadow-xl">
-                        <DropdownMenuItem
-                          onClick={() => handleOpenEdit(log)}
-                          className="cursor-pointer gap-2 text-xs font-medium"
-                        >
-                          <Pencil className="size-3.5 text-amber-600" />
-                          <span>Edit</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onClick={() => {
                             setLogToDelete(log);
@@ -1140,6 +1160,7 @@ export const FinishingPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ProductionRowHoverPopover hovered={hoveredRow} disabled={isAnyModalOpen} />
     </div>
   );
 };
