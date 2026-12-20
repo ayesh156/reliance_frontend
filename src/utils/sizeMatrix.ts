@@ -229,13 +229,43 @@ export function getVariantPriceRange(
 }
 
 /**
+ * Sorts `SizeStockEntry[]` in ascending natural size order (numeric ascending first,
+ * then standard apparel order XS, S, M, L, XL, XXL, ...).
+ */
+export function sortSizeStockEntries(entries: SizeStockEntry[]): SizeStockEntry[] {
+  const orderedLabels = sortSizeLabels(entries.map((e) => e.size));
+  const bySize = new Map(entries.map((e) => [e.size, e]));
+  return orderedLabels.map((sz) => bySize.get(sz)!).filter(Boolean);
+}
+
+/**
+ * Maximum number of smallest sizes included in standard wholesale Full Set (25) / Half Set (15) packs.
+ */
+export const STANDARD_PACK_SIZE_LIMIT = 5;
+
+/**
+ * Selects up to `maxSizes` (default 5) smallest sizes from `entries` in ascending order.
+ * Larger sizes beyond the first 5 (e.g. 38, 40) are excluded so standard packs default them to 0.
+ */
+export function getStandardPackSizeSet(
+  entries: SizeStockEntry[],
+  maxSizes = STANDARD_PACK_SIZE_LIMIT
+): Set<string> {
+  const sorted = sortSizeStockEntries(entries);
+  const limit = Math.max(0, Math.floor(Number(maxSizes) || 0));
+  return new Set(sorted.slice(0, limit).map((e) => e.size));
+}
+
+/**
  * Builds a uniform pack breakdown (e.g. Full Set = 5/size, Half Set = 3/size).
  * Caps each size at `entry.stock` when `!isReturnMode`; never caps when `isReturnMode === true`.
+ * When `allowedSizes` is provided, only sizes in that set are populated (others remain 0/omitted).
  */
 export function buildPackBreakdown(
   entries: SizeStockEntry[],
   perSizeQty: number,
-  isReturnMode = false
+  isReturnMode = false,
+  allowedSizes?: Set<string>
 ): PackBreakdownResult {
   const qty = Math.max(0, Math.floor(Number(perSizeQty) || 0));
   const breakdown: SizeBreakdownMap = {};
@@ -243,6 +273,7 @@ export function buildPackBreakdown(
 
   for (const entry of entries) {
     if (qty <= 0) continue;
+    if (allowedSizes && !allowedSizes.has(entry.size)) continue;
     if (!isReturnMode && qty > entry.stock) {
       if (entry.stock > 0) {
         breakdown[entry.size] = entry.stock;

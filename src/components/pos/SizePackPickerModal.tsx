@@ -14,6 +14,9 @@ import {
   sumSizeBreakdown,
   sumSizeStocks,
   sortSizeLabels,
+  sortSizeStockEntries,
+  getStandardPackSizeSet,
+  STANDARD_PACK_SIZE_LIMIT,
   getUnsizedStock,
 } from '../../utils/sizeMatrix';
 
@@ -69,21 +72,23 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
   const [splitInput, setSplitInput] = useState<string>('');
   const [cappedWarning, setCappedWarning] = useState<string | null>(null);
 
-  // Resolve effective size entries: prefer configured sizeStockJson, fallback to expanded size range
+  // Resolve effective size entries in ascending size order: prefer configured sizeStockJson, fallback to expanded size range
   const sizeEntries: SizeStockEntry[] = useMemo(() => {
     if (!variant) return [];
     const parsed = parseSizeStockJson(variant.sizeStockJson);
-    if (parsed.length > 0) return parsed;
+    if (parsed.length > 0) return sortSizeStockEntries(parsed);
 
     const expanded = expandSizeRange(variant.size || 'FREE', variant.sizeStep || 2);
     const labels = expanded.length > 0 ? expanded : ['FREE'];
-    return labels.map((sz) => ({
-      size: sz,
-      stock: Math.max(0, Number(variant.stock) || 0),
-      wholesalePrice: null,
-      retailPrice: null,
-      costPrice: null,
-    }));
+    return sortSizeStockEntries(
+      labels.map((sz) => ({
+        size: sz,
+        stock: Math.max(0, Number(variant.stock) || 0),
+        wholesalePrice: null,
+        retailPrice: null,
+        costPrice: null,
+      }))
+    );
   }, [variant]);
 
   const hasExplicitSizeStock = useMemo(() => {
@@ -110,9 +115,16 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
     }
   }, [isOpen, variant, initialBreakdown]);
 
-  const sizeCount = sizeEntries.length || 1;
-  const fullSetTotal = sizeCount * 5;
-  const halfSetTotal = sizeCount * 3;
+  // Standard wholesale Full Set (25) / Half Set (15) target only the first 5 smallest sizes;
+  // larger sizes (e.g. 38, 40) default to 0 unless manually added or filled via All Sizes.
+  const standardPackSizeCount = Math.min(STANDARD_PACK_SIZE_LIMIT, sizeEntries.length);
+  const standardPackSizeSet = useMemo(
+    () => getStandardPackSizeSet(sizeEntries, STANDARD_PACK_SIZE_LIMIT),
+    [sizeEntries]
+  );
+  const fullSetTotal = standardPackSizeCount * 5;
+  const halfSetTotal = standardPackSizeCount * 3;
+  const allSizesTotal = sizeEntries.length * 5;
 
   const baseVariantPrice = useMemo(() => {
     if (!variant) return 0;
@@ -120,17 +132,21 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
   }, [variant, priceTier]);
 
   /**
-   * Applies a uniform per-size pack preset (Full Set = 5/size, Half Set = 3/size, 2/size, 1/size).
+   * Applies a uniform per-size pack preset (Full Set = 5/size on smallest 5, Half Set = 3/size on smallest 5,
+   * or All Sizes / 2/size / 1/size across all entries). Any excluded larger sizes are explicitly reset to 0.
    * In hybrid mode (`unsizedStock > 0`), allows drawing overflow from the shared unsized pool
    * up to `variant.stock` total.
    */
-  const handlePackPreset = (perSizeQty: number) => {
+  const handlePackPreset = (perSizeQty: number, allowedSizes?: Set<string>) => {
     const allowHybridOverflow = isReturnMode || !hasExplicitSizeStock || unsizedStock > 0;
-    const res = buildPackBreakdown(sizeEntries, perSizeQty, allowHybridOverflow);
+    const res = buildPackBreakdown(sizeEntries, perSizeQty, allowHybridOverflow, allowedSizes);
     let nextBd = res.breakdown;
     if (!isReturnMode && hasExplicitSizeStock && unsizedStock > 0 && variant && res.totalQty > variant.stock) {
+      const targetEntries = allowedSizes
+        ? sizeEntries.filter((e) => allowedSizes.has(e.size))
+        : sizeEntries;
       const capped = distributeTotalAcrossSizes(
-        sizeEntries.map((e) => ({ ...e, stock: variant.stock })),
+        targetEntries.map((e) => ({ ...e, stock: variant.stock })),
         variant.stock,
         false
       );
@@ -351,7 +367,7 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
             <Button
               type="button"
               size="sm"
-              onClick={() => handlePackPreset(5)}
+              onClick={() => handlePackPreset(5, standardPackSizeSet)}
               className="min-h-[38px] text-xs font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
             >
               <Package className="size-3.5" />
@@ -360,12 +376,24 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
             <Button
               type="button"
               size="sm"
-              onClick={() => handlePackPreset(3)}
+              onClick={() => handlePackPreset(3, standardPackSizeSet)}
               className="min-h-[38px] text-xs font-bold gap-1.5 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
             >
               <Layers className="size-3.5" />
               Half Set ({halfSetTotal})
             </Button>
+            {sizeEntries.length > STANDARD_PACK_SIZE_LIMIT && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => handlePackPreset(5)}
+                className="min-h-[38px] text-xs font-semibold rounded-full cursor-pointer"
+                title="Fill all sizes with 5 pcs each"
+              >
+                All Sizes ({allSizesTotal})
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
