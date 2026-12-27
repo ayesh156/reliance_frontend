@@ -412,6 +412,15 @@ export const generateCustomerInvoiceWhatsAppMessage = (
   const prevDueBeforeReturn = prevDue;
   const newOutstandingDue = updatedBalance;
 
+  // Compute transparent Previous Due (Old Bills) breakdown for standard & return-adjusted sales invoices
+  const thisBillDue = Math.max(0, Math.round((total - effectivePaid) * 100) / 100);
+  const totalOutstanding = Math.max(0, Number(authoritativeCustomerBalance || (due > 0 ? due : 0)));
+  const settledDue = Math.max(0, Number(order.settledDueAmount || 0));
+  const previousDue =
+    (order as any).previousDue !== undefined && (order as any).previousDue !== null
+      ? Math.max(0, Number((order as any).previousDue))
+      : Math.max(0, Math.round((totalOutstanding - thisBillDue + settledDue) * 100) / 100);
+
   // Dynamic header based on retail vs wholesale mode
   const titleHeader = isReturnBill
     ? `*RELIANCE CLOTHING - RETURN BILL / CREDIT NOTE*`
@@ -468,8 +477,11 @@ export const generateCustomerInvoiceWhatsAppMessage = (
       }
     }
     text += `*This Bill Due:* Rs. ${due.toLocaleString('en-LK')}\n`;
-    if (totalCustomerDebt > 0) {
-      text += `*Total Outstanding Due:* Rs. ${totalCustomerDebt.toLocaleString('en-LK')}\n`;
+    if (previousDue > 0) {
+      text += `*Previous Due (Old Bills):* Rs. ${previousDue.toLocaleString('en-LK')}\n`;
+    }
+    if (totalOutstanding > 0) {
+      text += `*Total Outstanding Due:* Rs. ${totalOutstanding.toLocaleString('en-LK')}\n`;
     }
   } else {
     text += `-------------------------------------------\n`;
@@ -495,8 +507,11 @@ export const generateCustomerInvoiceWhatsAppMessage = (
     if (due > 0) {
       text += `*This Bill Due (Credit):* Rs. ${due.toLocaleString('en-LK')}\n`;
     }
-    if (totalCustomerDebt > 0 && totalCustomerDebt !== due) {
-      text += `*Total Outstanding Due:* Rs. ${totalCustomerDebt.toLocaleString('en-LK')}\n`;
+    if (previousDue > 0) {
+      text += `*Previous Due (Old Bills):* Rs. ${previousDue.toLocaleString('en-LK')}\n`;
+    }
+    if (totalOutstanding > 0 && (totalOutstanding !== due || previousDue > 0)) {
+      text += `*Total Outstanding Due:* Rs. ${totalOutstanding.toLocaleString('en-LK')}\n`;
     }
   }
 

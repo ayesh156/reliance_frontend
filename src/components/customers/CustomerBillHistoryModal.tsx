@@ -60,6 +60,10 @@ import {
   extractCleanBankName,
   extractCleanMaturityDate,
 } from '../../utils/reportPdf';
+import {
+  generateCustomerPdStatementPdf,
+  type CustomerPdStatementData,
+} from '../../utils/customerPdStatementPdf';
 import { splitBankAndTown, formatBankAndTown } from '../../utils/sriLankanBanks';
 
 /**
@@ -91,6 +95,8 @@ export interface PaymentHistoryItem {
   chequeDate?: string | null;
   chequeStatus?: 'PENDING' | 'CLEARED' | 'BOUNCED' | null;
   chequeDescription?: string | null;
+  chequeGroupId?: string | null;
+  customerReceiptId?: number | null;
   createdAt: string;
 }
 
@@ -297,9 +303,131 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
 
   const [masterReceipts, setMasterReceipts] = useState<MasterReceiptItem[]>([]);
   const [loadingReceipts, setLoadingReceipts] = useState<boolean>(false);
+  const [downloadingPdPdf, setDownloadingPdPdf] = useState<boolean>(false);
   const [receiptStartDate, setReceiptStartDate] = useState<string>('');
   const [receiptEndDate, setReceiptEndDate] = useState<string>('');
-  const [expandedReceiptId, setExpandedReceiptId] = useState<number | null>(null);
+  const [expandedReceiptId, setExpandedReceiptId] = useState<string | number | null>(null);
+
+  /**
+   * Unified Full Payment History aggregating BOTH bulk CustomerReceipt records AND
+   * standalone per-invoice OrderPayment settlements (Cash, Card, Bank Transfer,
+   * Return Credits, and consolidated multi-invoice physical Cheques).
+   * Fixes count mismatch where invoices with Settlement Audit History showed 0 in Full Payment History.
+   */
+  const unifiedPaymentHistory = useMemo(() => {
+    type UnifiedPaymentEntry = {
+      id: string | number;
+      receiptNumber: string;
+      customerId: number;
+      totalAmount: number;
+      paymentMethod: string;
+      reference?: string | null;
+      receiptDate: string;
+      payments: MasterReceiptItem['payments'];
+      clearedInvoicesCount: number;
+      isMasterReceipt?: boolean;
+    };
+
+    const entries: UnifiedPaymentEntry[] = [];
+    const coveredPaymentIds = new Set<number>();
+
+    // 1. Include all Master CustomerReceipts and record their covered OrderPayment IDs
+    for (const mr of masterReceipts) {
+      for (const p of mr.payments || []) {
+        if (p.id) coveredPaymentIds.add(Number(p.id));
+      }
+      entries.push({
+        ...mr,
+        isMasterReceipt: true,
+      });
+    }
+
+    // 2. Collect standalone OrderPayment rows from all customer invoices not already in a MasterReceipt
+    const standaloneChequeGroups = new Map<string, UnifiedPaymentEntry>();
+
+    for (const inv of invoices) {
+      const invPayments = Array.isArray(inv.payments) ? inv.payments : [];
+      for (const p of invPayments) {
+        if (p.id && coveredPaymentIds.has(Number(p.id))) continue;
+        if (p.customerReceiptId) continue;
+
+        const rawDate = p.createdAt || inv.createdAt;
+        const ymd = rawDate ? new Date(rawDate).toISOString().slice(0, 10) : '';
+        if (receiptStartDate && ymd && ymd < receiptStartDate) continue;
+        if (receiptEndDate && ymd && ymd > receiptEndDate) continue;
+
+        const method = String(p.method || 'CASH').toUpperCase();
+        const amt = Number(p.amount) || 0;
+        const invNo = inv.invoiceNumber || `INV${inv.id}`;
+        const paymentRow = {
+          id: Number(p.id),
+          orderId: Number(inv.id),
+          amount: amt,
+          method,
+          reference: p.reference || undefined,
+          createdAt: rawDate,
+          invoiceNumber: invNo,
+          invoiceTotal: Number(inv.totalAmount) || 0,
+          invoicePaid: Number(inv.paidAmount) || 0,
+          invoiceStatus: String(inv.status || 'COMPLETED'),
+          invoiceDate: inv.createdAt,
+        };
+
+        if (method === 'CHEQUE') {
+          const parsed = parseChequeMetadata(p.reference);
+          const chqNo = parsed.chequeNumber && parsed.chequeNumber !== '-' ? parsed.chequeNumber.toUpperCase() : '';
+          const chqDateKey = p.chequeDate ? new Date(p.chequeDate).toISOString().slice(0, 10) : ymd;
+          const groupKey = p.chequeGroupId
+            ? `grp:${p.chequeGroupId}`
+            : chqNo
+              ? `chq:${chqNo}|${chqDateKey}`
+              : `single:${p.id}`;
+
+          const existing = standaloneChequeGroups.get(groupKey);
+          if (existing) {
+            existing.totalAmount = Math.round((existing.totalAmount + amt) * 100) / 100;
+            existing.payments.push(paymentRow);
+            const distinctInvs = new Set(existing.payments.map((x) => x.invoiceNumber));
+            existing.clearedInvoicesCount = distinctInvs.size;
+          } else {
+            const labelRef = chqNo ? `Chq #${chqNo}` : p.reference || invNo;
+            standaloneChequeGroups.set(groupKey, {
+              id: `chq-${groupKey}`,
+              receiptNumber: chqNo ? `CHQ-${chqNo}` : `PAY-${p.id}`,
+              customerId: customer?.id || 0,
+              totalAmount: amt,
+              paymentMethod: 'CHEQUE',
+              reference: labelRef,
+              receiptDate: rawDate,
+              payments: [paymentRow],
+              clearedInvoicesCount: 1,
+              isMasterReceipt: false,
+            });
+          }
+        } else {
+          entries.push({
+            id: `pay-${p.id}`,
+            receiptNumber: `PAY-${p.id}`,
+            customerId: customer?.id || 0,
+            totalAmount: amt,
+            paymentMethod: method,
+            reference: p.reference ? `${invNo} (${p.reference})` : invNo,
+            receiptDate: rawDate,
+            payments: [paymentRow],
+            clearedInvoicesCount: 1,
+            isMasterReceipt: false,
+          });
+        }
+      }
+    }
+
+    for (const chqEntry of standaloneChequeGroups.values()) {
+      entries.push(chqEntry);
+    }
+
+    entries.sort((a, b) => new Date(b.receiptDate).getTime() - new Date(a.receiptDate).getTime());
+    return entries;
+  }, [masterReceipts, invoices, receiptStartDate, receiptEndDate, customer?.id]);
 
   // 80mm Thermal Payment Receipt Print State
   const [paymentReceiptToPrint, setPaymentReceiptToPrint] = useState<PaymentReceiptData | null>(null);
@@ -761,6 +889,27 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
       toast.success(`Statement PDF downloaded successfully!`);
     } catch (err: any) {
       toast.error(err.message || 'Statement PDF download failed');
+    }
+  };
+
+  /**
+   * Fetch structured 3-column Customer Account & PD Cheque Statement data and
+   * generate an executive Corporate Monochrome A4 Landscape 3-Column PDF.
+   */
+  const handleDownloadPdStatementPdf = async () => {
+    if (!customer?.id) return;
+    setDownloadingPdPdf(true);
+    try {
+      const data = await get<CustomerPdStatementData>(`/customers/${customer.id}/pd-statement`);
+      if (!data || !data.customer) {
+        throw new Error('Failed to load PD Statement data');
+      }
+      await generateCustomerPdStatementPdf(data);
+      toast.success(`3-Column PD Statement PDF downloaded for ${customer.name}!`);
+    } catch (err: any) {
+      toast.error(err.message || 'PD Statement PDF download failed');
+    } finally {
+      setDownloadingPdPdf(false);
     }
   };
 
@@ -1411,6 +1560,22 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     <Download className="size-3" />
                     <span className="hidden sm:inline">Statement</span> PDF
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={downloadingPdPdf}
+                    onClick={handleDownloadPdStatementPdf}
+                    className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-800 dark:text-zinc-200 border-slate-300 dark:border-zinc-700 hover:text-slate-950 hover:border-slate-500 cursor-pointer"
+                    title="Download 3-Column A4 Landscape Account & PD Cheque Statement PDF"
+                  >
+                    {downloadingPdPdf ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <FileText className="size-3" />
+                    )}
+                    <span>PD Statement</span>
+                    <span className="hidden md:inline text-[10px] opacity-75">(3-Col PDF)</span>
+                  </Button>
                   {onEditProfile && customer && (
                     <Button
                       size="sm"
@@ -1509,7 +1674,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   },
                   {
                     key: 'RECEIPTS',
-                    label: `Full Payment History (${masterReceipts.length})`,
+                    label: `Full Payment History (${unifiedPaymentHistory.length})`,
                   },
                 ] as const
               ).map((tab) => (
@@ -1615,24 +1780,24 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   </div>
                 </div>
 
-                {/* Master Receipts Cards List */}
+                {/* Unified Full Payment History Cards List */}
                 {loadingReceipts ? (
                   <div className="py-12 flex flex-col items-center justify-center gap-2">
                     <Loader2 className="size-7 animate-spin text-emerald-500" />
-                    <p className="text-xs text-slate-500">Loading master receipts...</p>
+                    <p className="text-xs text-slate-500">Loading payment history...</p>
                   </div>
-                ) : masterReceipts.length === 0 ? (
+                ) : unifiedPaymentHistory.length === 0 ? (
                   <div className="py-12 text-center border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-6">
                     <Receipt className="size-9 text-slate-400 mx-auto mb-2 opacity-50" />
                     <h4 className="text-sm font-bold text-slate-700 dark:text-zinc-300">
-                      No Master Receipts Found
+                      No Payment History Found
                     </h4>
                     <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                      No master payment receipts recorded for this customer in this date range.
+                      No payment receipts or invoice settlements recorded for this customer in this date range.
                     </p>
                   </div>
                 ) : (
-                  masterReceipts.map((receipt) => {
+                  unifiedPaymentHistory.map((receipt) => {
                     const rDate = new Date(receipt.receiptDate);
                     const formattedRDate = rDate.toISOString().split('T')[0];
                     const formattedRTime = rDate.toLocaleTimeString('en-US', {
