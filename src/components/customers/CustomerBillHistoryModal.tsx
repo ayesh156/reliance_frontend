@@ -38,7 +38,9 @@ import {
   AlertTriangle,
   Check,
   Printer,
+  Lock,
 } from 'lucide-react';
+import { CustomerPdStatementModal } from './CustomerPdStatementModal';
 import { PrintPaymentReceipt, type PaymentReceiptData } from '../pos/PrintPaymentReceipt';
 import { ChequeBankTownSelect } from '../pos/ChequeBankTownSelect';
 import { get, put, post, del } from '../../lib/api';
@@ -729,6 +731,9 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
   const [deletingPayment, setDeletingPayment] = useState<PaymentHistoryItem | null>(null);
   const [isSubmittingDelete, setIsSubmittingDelete] = useState<boolean>(false);
 
+  // In-App 3-Column Customer PD Statement Preview Modal State
+  const [pdStatementModalOpen, setPdStatementModalOpen] = useState<boolean>(false);
+
   // Dedicated Collapsible Accordion State for Upcoming Cheques Footprint
   const [isChequesExpanded, setIsChequesExpanded] = useState<boolean>(false);
   const [expandedChequeAllocations, setExpandedChequeAllocations] = useState<Record<string, boolean>>({});
@@ -960,6 +965,13 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
    * or notes before opening the Adjust Payment Record modal.
    */
   const handleInitiateEditPayment = (ph: PaymentHistoryItem, sourceOrderId?: number) => {
+    if (
+      String(ph.method || '').toUpperCase() === 'CHEQUE' &&
+      String(ph.chequeStatus || '').toUpperCase() === 'BOUNCED'
+    ) {
+      toast.error('Returned (bounced) cheques are permanently locked and cannot be edited.');
+      return;
+    }
     setEditingPayment(ph);
     setEditSourceOrderId(sourceOrderId ?? null);
     setEditTargetOrderId(sourceOrderId ? String(sourceOrderId) : '');
@@ -1517,7 +1529,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
           >
             {/* Profile Action Strip + Contact Metadata + 4 KPI Cards */}
             <div className="p-2.5 sm:p-3.5 rounded-xl border border-slate-200/70 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 space-y-2">
-              <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
+              <div className="flex flex-wrap items-center gap-1.5">
                   {customer?.phone && (
                     <Button
                       size="sm"
@@ -1528,6 +1540,28 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     >
                       <MessageSquare className="size-3" />
                       <span>WhatsApp</span>
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPdStatementModalOpen(true)}
+                    className="h-7 text-xs px-2.5 py-1 gap-1 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700/60 bg-indigo-50/50 dark:bg-indigo-950/30 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/50 cursor-pointer font-semibold"
+                    title="View 3-Column Account & PD Cheque Statement + Download PDF"
+                  >
+                    <FileText className="size-3" />
+                    <span>PD Statement</span>
+                  </Button>
+                  {onEditProfile && customer && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onEditProfile(customer)}
+                      className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-700 dark:text-zinc-300 hover:text-blue-600 hover:border-blue-500/30 cursor-pointer"
+                      title="Edit Customer Profile"
+                    >
+                      <Edit2 className="size-3" />
+                      <span>Edit Profile</span>
                     </Button>
                   )}
                   {customer?.phone && (
@@ -1543,6 +1577,16 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                   <Button
                     size="sm"
                     variant="outline"
+                    onClick={handleDownloadStatementPdf}
+                    className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-700 dark:text-zinc-300 hover:text-emerald-600 cursor-pointer"
+                    title="Download Customer Statement PDF"
+                  >
+                    <Download className="size-3" />
+                    <span>Statement PDF</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
                     onClick={handlePrint80mmStatement}
                     className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-700 dark:text-zinc-300 hover:text-emerald-600 hover:border-emerald-500/30 cursor-pointer"
                     title="Print 80mm Invoice & Payment Statement"
@@ -1550,44 +1594,6 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                     <Printer className="size-3 text-slate-500" />
                     <span>80mm POS Statement</span>
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleDownloadStatementPdf}
-                    className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-700 dark:text-zinc-300 hover:text-emerald-600 cursor-pointer"
-                    title="Download Customer Statement PDF"
-                  >
-                    <Download className="size-3" />
-                    <span className="hidden sm:inline">Statement</span> PDF
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={downloadingPdPdf}
-                    onClick={handleDownloadPdStatementPdf}
-                    className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-800 dark:text-zinc-200 border-slate-300 dark:border-zinc-700 hover:text-slate-950 hover:border-slate-500 cursor-pointer"
-                    title="Download 3-Column A4 Landscape Account & PD Cheque Statement PDF"
-                  >
-                    {downloadingPdPdf ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <FileText className="size-3" />
-                    )}
-                    <span>PD Statement</span>
-                    <span className="hidden md:inline text-[10px] opacity-75">(3-Col PDF)</span>
-                  </Button>
-                  {onEditProfile && customer && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onEditProfile(customer)}
-                      className="h-7 text-xs px-2.5 py-1 gap-1 text-slate-700 dark:text-zinc-300 hover:text-blue-600 hover:border-blue-500/30 cursor-pointer"
-                      title="Edit Customer Profile"
-                    >
-                      <Edit2 className="size-3" />
-                      <span>Edit Profile</span>
-                    </Button>
-                  )}
                 </div>
 
               {/* Streamlined Single-Line Metadata Row (Phone, Address, NIC) */}
@@ -2212,7 +2218,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                     )}
                                   </div>
 
-                                  {/* Action triggers: Print Thermal Receipt, Edit Payment & Delete Payment */}
+                                  {/* Action triggers: Print Thermal Receipt, Edit Payment & Delete Payment (Locked for BOUNCED cheques) */}
                                   <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
                                     <button
                                       type="button"
@@ -2223,24 +2229,33 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                       <Printer className="size-3" />
                                       <span>Print</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleInitiateEditPayment(p, inv.id)}
-                                      className="h-6 px-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center gap-1 font-semibold text-[11px] cursor-pointer transition-colors"
-                                      title="Edit / Adjust Payment Record"
-                                    >
-                                      <Pencil className="size-3" />
-                                      <span>Edit</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDeletingPayment(p)}
-                                      className="h-6 px-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-1 font-semibold text-[11px] cursor-pointer transition-colors"
-                                      title="Void / Reverse Payment Record"
-                                    >
-                                      <Trash2 className="size-3" />
-                                      <span>Void</span>
-                                    </button>
+                                    {isChq && chqStatus === 'BOUNCED' ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-900/50">
+                                        <Lock className="size-2.5" />
+                                        <span>Returned • Locked</span>
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleInitiateEditPayment(p, inv.id)}
+                                          className="h-6 px-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center gap-1 font-semibold text-[11px] cursor-pointer transition-colors"
+                                          title="Edit / Adjust Payment Record"
+                                        >
+                                          <Pencil className="size-3" />
+                                          <span>Edit</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setDeletingPayment(p)}
+                                          className="h-6 px-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-1 font-semibold text-[11px] cursor-pointer transition-colors"
+                                          title="Void / Reverse Payment Record"
+                                        >
+                                          <Trash2 className="size-3" />
+                                          <span>Void</span>
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -2429,7 +2444,7 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                             )}
                             {/* Clearing Status Badge */}
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${
                                 isRealized
                                   ? 'border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10'
                                   : isBounced
@@ -2437,7 +2452,8 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
                                   : 'border-indigo-200 dark:border-indigo-500/40 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15'
                               }`}
                             >
-                              {chq.statusLabel}
+                              {isBounced && <Lock className="size-2.5" />}
+                              <span>{isBounced ? 'Returned • Locked' : chq.statusLabel}</span>
                             </span>
                           </div>
                         </div>
@@ -3002,6 +3018,14 @@ export const CustomerBillHistoryModal: React.FC<CustomerBillHistoryModalProps> =
           </DialogContent>
         </Dialog>
       )}
+
+      {/* In-App 3-Column Customer Account & PD Statement Preview Modal */}
+      <CustomerPdStatementModal
+        open={pdStatementModalOpen}
+        onClose={() => setPdStatementModalOpen(false)}
+        customerId={customer?.id ?? null}
+        customerName={customer?.name}
+      />
 
       {/* Hidden 80mm Thermal Receipt Layout for Settlements */}
       <PrintPaymentReceipt

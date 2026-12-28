@@ -41,6 +41,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
+  Lock,
 } from 'lucide-react';
 
 export interface CustomerChequeAllocation {
@@ -360,6 +361,7 @@ export const ChequesPage: React.FC = () => {
    * Opens the Cheque Return (Bounce) confirmation modal with pre-filled existing description.
    */
   const openReturnModal = (chq: CustomerChequeItem) => {
+    if (!canMutate || chq.chequeStatus === 'BOUNCED') return;
     setReturnModalCheque(chq);
     setReturnDescription(chq.chequeDescription || '');
   };
@@ -407,6 +409,7 @@ export const ChequesPage: React.FC = () => {
    * Opens the Mark Cleared confirmation modal (especially informative when restoring a BOUNCED cheque).
    */
   const openClearModal = (chq: CustomerChequeItem) => {
+    if (!canMutate || chq.chequeStatus === 'BOUNCED') return;
     setClearModalCheque(chq);
     setClearDescription(chq.chequeDescription || '');
   };
@@ -438,6 +441,7 @@ export const ChequesPage: React.FC = () => {
    * Opens the Edit Description / Audit Note modal for any cheque.
    */
   const openNoteModal = (chq: CustomerChequeItem) => {
+    if (!canMutate || chq.chequeStatus === 'BOUNCED') return;
     setNoteModalCheque(chq);
     setNoteDescription(chq.chequeDescription || '');
   };
@@ -645,14 +649,14 @@ export const ChequesPage: React.FC = () => {
           dark ? 'bg-zinc-900/70 border-zinc-800/80' : 'bg-white border-slate-200 shadow-sm'
         }`}
       >
-        {/* Mobile & Tablet Compact Top Row: Search + Collapsible Filters Toggle */}
+        {/* Mobile & Tablet Compact Top Row: Prominent Search + Filters Drawer Toggle */}
         <div className="flex lg:hidden items-center gap-2 w-full">
           <div className="relative flex-1 min-w-0 h-10 flex items-center">
             <Search className="size-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search cheque #, notes, bank, customer..."
+              placeholder="Search cheque #, bank, customer, given to..."
               className="w-full h-10 pl-9 pr-8 text-xs sm:text-sm"
             />
             {searchInput && (
@@ -667,17 +671,6 @@ export const ChequesPage: React.FC = () => {
             )}
           </div>
 
-          {/* Inline Description / Party Filter */}
-          <div className="shrink-0 w-[230px]">
-            <SearchableSelect
-              value={descriptionFilter}
-              onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
-              options={descriptionFilterOptions}
-              placeholder="Filter by Description / Party..."
-              searchPlaceholder="Search SKY LINE, AB IMPORTS..."
-              className="w-full h-10 text-xs"
-            />
-          </div>
           <Button
             type="button"
             variant="outline"
@@ -698,17 +691,23 @@ export const ChequesPage: React.FC = () => {
           </Button>
         </div>
 
-        {/* Mobile & Tablet Collapsible Filter Drawer */}
+        {/* Mobile & Tablet Collapsible Filter Drawer (Full Desktop Filter Parity) */}
         {mobileFiltersOpen && (
           <div className="lg:hidden pt-3 border-t border-slate-100 dark:border-zinc-800/70 space-y-3">
-            <SearchableSelect
-              value={descriptionFilter}
-              onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
-              options={descriptionFilterOptions}
-              placeholder="Filter by Description / Party..."
-              searchPlaceholder="Search SKY LINE, AB IMPORTS, Thread..."
-              className="w-full h-10 text-xs"
-            />
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 block">
+                Description / Given To
+              </span>
+              <SearchableSelect
+                value={descriptionFilter}
+                onValueChange={(val) => setDescriptionFilter(val || 'ALL')}
+                options={descriptionFilterOptions}
+                placeholder="All Descriptions"
+                searchPlaceholder="Search SKY LINE, AB IMPORTS, Thread..."
+                className="w-full h-10 text-xs"
+              />
+            </div>
+
             <div className="flex flex-col sm:flex-row gap-2">
               <div
                 className={`h-10 inline-flex items-center rounded-lg p-1 border w-fit ${
@@ -749,27 +748,32 @@ export const ChequesPage: React.FC = () => {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {datePresets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setDatePreset(p.id);
-                    if (p.id !== 'custom') setCustomRange(undefined);
-                  }}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors border ${
-                    datePreset === p.id
-                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                      : 'bg-transparent text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
+            <div className="space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 block">
+                Period Presets
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {datePresets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setDatePreset(p.id);
+                      if (p.id !== 'custom') setCustomRange(undefined);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors border ${
+                      datePreset === p.id
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                        : 'bg-transparent text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 {statusTabs.map((tab) => {
                   const active = statusTab === tab.id && datePreset !== 'overdue';
@@ -799,7 +803,7 @@ export const ChequesPage: React.FC = () => {
                   onClick={handleResetFilters}
                   className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
                 >
-                  Reset Filters
+                  Clear All Filters
                 </button>
               )}
             </div>
@@ -1125,8 +1129,9 @@ export const ChequesPage: React.FC = () => {
                               CLEARED
                             </Badge>
                           ) : chq.chequeStatus === 'BOUNCED' ? (
-                            <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/20">
-                              RETURNED
+                            <Badge className="inline-flex items-center gap-1 bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/20">
+                              <Lock className="size-3" />
+                              <span>Returned • Locked</span>
                             </Badge>
                           ) : (
                             <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/20">
@@ -1135,22 +1140,25 @@ export const ChequesPage: React.FC = () => {
                           )}
                         </td>
 
-                        {/* Description / Audit Note */}
+                        {/* Description / Given To */}
                         <td className="py-3 px-3.5 max-w-[260px]">
                           {chq.chequeDescription ? (
                             <div
-                              onClick={() => canMutate && openNoteModal(chq)}
+                              onClick={() => canMutate && chq.chequeStatus !== 'BOUNCED' && openNoteModal(chq)}
                               title={chq.chequeDescription}
                               className={`text-[11px] leading-relaxed p-2 rounded-lg border line-clamp-2 ${
                                 chq.chequeStatus === 'BOUNCED'
                                   ? 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200/70 dark:border-rose-900/40 text-rose-800 dark:text-rose-200'
-                                  : 'bg-slate-50 dark:bg-zinc-950/60 border-slate-200/70 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
-                              } ${canMutate ? 'cursor-pointer hover:opacity-80' : ''}`}
+                                  : 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200/70 dark:border-indigo-800/50 text-slate-800 dark:text-zinc-200'
+                              } ${canMutate && chq.chequeStatus !== 'BOUNCED' ? 'cursor-pointer hover:opacity-80' : ''}`}
                             >
-                              {chq.chequeDescription}
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-400 mr-1">
+                                Given To:
+                              </span>
+                              <span>{chq.chequeDescription}</span>
                             </div>
                           ) : (
-                            canMutate && (
+                            canMutate && chq.chequeStatus !== 'BOUNCED' && (
                               <button
                                 type="button"
                                 onClick={() => openNoteModal(chq)}
@@ -1165,8 +1173,13 @@ export const ChequesPage: React.FC = () => {
                         {/* Quick Actions */}
                         <td className="py-3 px-3.5 text-right whitespace-nowrap">
                           {canMutate && (
-                            <div className="inline-flex items-center gap-1.5">
-                              {chq.chequeStatus !== 'BOUNCED' && (
+                            chq.chequeStatus === 'BOUNCED' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-900/50">
+                                <Lock className="size-3" />
+                                <span>Returned • Locked</span>
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -1177,29 +1190,29 @@ export const ChequesPage: React.FC = () => {
                                   <RotateCcw className="size-3" />
                                   <span>Return</span>
                                 </Button>
-                              )}
-                              {chq.chequeStatus !== 'CLEARED' && (
+                                {chq.chequeStatus !== 'CLEARED' && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => openClearModal(chq)}
+                                    className="h-7 px-2 text-[11px] font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-400 dark:hover:bg-emerald-950/40 gap-1"
+                                    title="Mark Cheque Cleared"
+                                  >
+                                    <CheckCircle2 className="size-3" />
+                                    <span>Clear</span>
+                                  </Button>
+                                )}
                                 <Button
-                                  variant="outline"
+                                  variant="ghost"
                                   size="sm"
-                                  onClick={() => openClearModal(chq)}
-                                  className="h-7 px-2 text-[11px] font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-400 dark:hover:bg-emerald-950/40 gap-1"
-                                  title="Mark Cheque Cleared"
+                                  onClick={() => openNoteModal(chq)}
+                                  className="h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-100"
+                                  title="Edit Note / Description"
                                 >
-                                  <CheckCircle2 className="size-3" />
-                                  <span>Clear</span>
+                                  <MessageSquareText className="size-3.5" />
                                 </Button>
-                              )}
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => openNoteModal(chq)}
-                                className="h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-100"
-                                title="Edit Note / Description"
-                              >
-                                <MessageSquareText className="size-3.5" />
-                              </Button>
-                            </div>
+                              </div>
+                            )
                           )}
                         </td>
                       </tr>
@@ -1240,8 +1253,9 @@ export const ChequesPage: React.FC = () => {
                             CLEARED
                           </Badge>
                         ) : chq.chequeStatus === 'BOUNCED' ? (
-                          <Badge className="mt-0.5 text-[10px] bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30">
-                            RETURNED
+                          <Badge className="mt-0.5 inline-flex items-center gap-1 text-[10px] bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30">
+                            <Lock className="size-2.5" />
+                            <span>Returned • Locked</span>
                           </Badge>
                         ) : (
                           <Badge className="mt-0.5 text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30">
@@ -1315,19 +1329,29 @@ export const ChequesPage: React.FC = () => {
 
                     {chq.chequeDescription && (
                       <div
-                        className={`text-[11px] p-2 rounded-lg border ${
+                        className={`text-[11px] px-2.5 py-2 rounded-lg border ${
                           chq.chequeStatus === 'BOUNCED'
                             ? 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200/70 dark:border-rose-900/40 text-rose-800 dark:text-rose-200'
-                            : 'bg-slate-50 dark:bg-zinc-950/60 border-slate-200/70 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
+                            : 'bg-indigo-50/60 dark:bg-indigo-950/25 border-indigo-200/80 dark:border-indigo-800/50 text-slate-800 dark:text-zinc-200'
                         }`}
                       >
-                        {chq.chequeDescription}
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mr-1.5">
+                          Given To:
+                        </span>
+                        <span className="font-medium">{chq.chequeDescription}</span>
                       </div>
                     )}
 
                     {canMutate && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {chq.chequeStatus !== 'BOUNCED' && (
+                      chq.chequeStatus === 'BOUNCED' ? (
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-900/50">
+                            <Lock className="size-3" />
+                            <span>Returned • Permanently Locked</span>
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <Button
                             variant="outline"
                             size="sm"
@@ -1337,28 +1361,28 @@ export const ChequesPage: React.FC = () => {
                             <RotateCcw className="size-3.5" />
                             <span>Return Cheque</span>
                           </Button>
-                        )}
-                        {chq.chequeStatus !== 'CLEARED' && (
+                          {chq.chequeStatus !== 'CLEARED' && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openClearModal(chq)}
+                              className="h-8 flex-1 text-xs font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-400 gap-1"
+                            >
+                              <CheckCircle2 className="size-3.5" />
+                              <span>Mark Cleared</span>
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => openClearModal(chq)}
-                            className="h-8 flex-1 text-xs font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-400 gap-1"
+                            onClick={() => openNoteModal(chq)}
+                            className="h-8 px-3 text-xs font-semibold gap-1"
                           >
-                            <CheckCircle2 className="size-3.5" />
-                            <span>Mark Cleared</span>
+                            <MessageSquareText className="size-3.5" />
+                            <span>Note</span>
                           </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openNoteModal(chq)}
-                          className="h-8 px-3 text-xs font-semibold gap-1"
-                        >
-                          <MessageSquareText className="size-3.5" />
-                          <span>Note</span>
-                        </Button>
-                      </div>
+                        </div>
+                      )
                     )}
                   </div>
                 );
