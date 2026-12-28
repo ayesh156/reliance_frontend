@@ -14,6 +14,7 @@ import {
   X,
   RotateCcw,
   Check,
+  History,
 } from 'lucide-react';
 import { get, put } from '../../lib/api';
 import { Button } from '../ui/button';
@@ -76,6 +77,7 @@ interface MonthlySummaryResponse {
 export interface TownGroupedCustomersViewProps {
   refreshTrigger?: number;
   onEditCustomer?: (customer: any) => void;
+  onBillHistory?: (customer: any) => void;
   onSettleDue?: (customer: any) => void;
   onPrintStatement?: (customer: any) => void;
   onWhatsApp?: (customer: any) => void;
@@ -107,6 +109,7 @@ const fmtRs = (v: number) =>
 export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> = ({
   refreshTrigger = 0,
   onEditCustomer,
+  onBillHistory,
   onSettleDue,
   onPrintStatement,
   onWhatsApp,
@@ -558,7 +561,20 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                               <div className="flex items-start gap-2 min-w-0 flex-1">
                                 <Building2 className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                                 <div className="min-w-0 flex-1">
-                                  <div className="font-bold text-sm text-slate-900 dark:text-zinc-100 truncate">
+                                  <div
+                                    onClick={(e) => {
+                                      if (onBillHistory) {
+                                        e.stopPropagation();
+                                        onBillHistory(shop);
+                                      }
+                                    }}
+                                    className={`font-bold text-sm text-slate-900 dark:text-zinc-100 truncate ${
+                                      onBillHistory
+                                        ? 'cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors'
+                                        : ''
+                                    }`}
+                                    title={onBillHistory ? 'Open Bill History' : undefined}
+                                  >
                                     {shop.name}
                                   </div>
                                   <div className="text-[11px] text-slate-400 font-mono truncate">
@@ -569,7 +585,7 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                               </div>
 
                               <div
-                                className="inline-flex items-center gap-1 shrink-0"
+                                className="flex items-center gap-1.5 shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 {group.isUnassigned && (
@@ -613,18 +629,35 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                                   <button
                                     type="button"
                                     onClick={() => onSettleDue(shop)}
-                                    className="p-2 rounded-lg text-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 transition-colors cursor-pointer"
+                                    className="h-9 w-9 rounded-xl flex items-center justify-center text-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 transition-colors cursor-pointer"
                                     title="Settle Due"
                                     aria-label={`Settle due for ${shop.name}`}
                                   >
                                     <CreditCard className="w-4 h-4" />
                                   </button>
                                 )}
+                                {onBillHistory && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onBillHistory(shop);
+                                    }}
+                                    className="h-9 w-9 rounded-xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer"
+                                    title="Bill History"
+                                    aria-label="Open bill history"
+                                  >
+                                    <History className="w-4 h-4" />
+                                  </button>
+                                )}
                                 {onEditCustomer && (
                                   <button
                                     type="button"
-                                    onClick={() => onEditCustomer(shop)}
-                                    className="p-2 rounded-lg text-slate-500 bg-slate-100/80 dark:bg-zinc-800 hover:bg-slate-200 transition-colors cursor-pointer"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onEditCustomer(shop);
+                                    }}
+                                    className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-500 bg-slate-100/80 dark:bg-zinc-800 hover:bg-slate-200 transition-colors cursor-pointer"
                                     title="Edit Shop"
                                     aria-label={`Edit ${shop.name}`}
                                   >
@@ -707,7 +740,20 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                                 <div className="flex items-center gap-2">
                                   <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                   <div>
-                                    <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                                    <div
+                                      onClick={(e) => {
+                                        if (onBillHistory) {
+                                          e.stopPropagation();
+                                          onBillHistory(shop);
+                                        }
+                                      }}
+                                      className={`font-semibold text-slate-900 dark:text-zinc-100 ${
+                                        onBillHistory
+                                          ? 'cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors'
+                                          : ''
+                                      }`}
+                                      title={onBillHistory ? 'Open Bill History' : undefined}
+                                    >
                                       {shop.name}
                                     </div>
                                     <div className="text-[11px] text-slate-400 font-mono">
@@ -735,7 +781,7 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                                 className="py-2.5 px-4 text-right whitespace-nowrap"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="inline-flex items-center gap-1">
+                                <div className="flex items-center justify-end gap-1.5 shrink-0">
                                   {group.isUnassigned && (
                                     assigningShopId === shop.id ? (
                                       <div className="inline-flex items-center gap-1 mr-1">
@@ -778,20 +824,37 @@ export const TownGroupedCustomersView: React.FC<TownGroupedCustomersViewProps> =
                                     <button
                                       type="button"
                                       onClick={() => onSettleDue(shop)}
-                                      className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+                                      className="h-9 w-9 rounded-xl flex items-center justify-center text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
                                       title="Settle Due"
                                     >
-                                      <CreditCard className="w-3.5 h-3.5" />
+                                      <CreditCard className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                  {onBillHistory && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onBillHistory(shop);
+                                      }}
+                                      className="h-9 w-9 rounded-xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+                                      title="Bill History"
+                                      aria-label="Open bill history"
+                                    >
+                                      <History className="w-4 h-4" />
                                     </button>
                                   )}
                                   {onEditCustomer && (
                                     <button
                                       type="button"
-                                      onClick={() => onEditCustomer(shop)}
-                                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onEditCustomer(shop);
+                                      }}
+                                      className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                                       title="Edit Shop"
                                     >
-                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <Edit2 className="w-4 h-4" />
                                     </button>
                                   )}
                                 </div>

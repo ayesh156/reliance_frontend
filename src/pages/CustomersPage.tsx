@@ -582,6 +582,10 @@ export const CustomersPage: React.FC = () => {
         <TownGroupedCustomersView
           refreshTrigger={townRefreshTrigger}
           onEditCustomer={(cust) => openModal(cust as CustomerItem)}
+          onBillHistory={(cust) => {
+            setSelectedBillHistoryCustomer(cust as CustomerItem);
+            setIsBillHistoryOpen(true);
+          }}
           onSettleDue={(cust) => {
             setSelectedSettlementCustomer(cust as CustomerItem);
             setIsDueSettlementOpen(true);
@@ -1446,6 +1450,7 @@ export const CustomersPage: React.FC = () => {
         onClose={() => {
           setIsBillHistoryOpen(false);
           setSelectedBillHistoryCustomer(null);
+          setTownRefreshTrigger((n) => n + 1);
         }}
         customer={selectedBillHistoryCustomer}
         onOpenSettlement={(cust) => {
