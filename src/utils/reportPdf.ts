@@ -106,6 +106,13 @@ export interface ChequeLedgerPdfOptions {
   generatedBy?: string;
   filename?: string;
   filterNote?: string;
+  selectedCustomer?: {
+    id?: number;
+    name: string;
+    phone?: string | null;
+    city?: string | null;
+    address?: string | null;
+  } | null;
 }
 
 /**
@@ -170,11 +177,19 @@ export async function generateChequeLedgerPdf(
     summary?: any;
     tableItems?: ChequeRecord[];
     dateFilter?: any;
+    selectedCustomer?: {
+      id?: number;
+      name: string;
+      phone?: string | null;
+      city?: string | null;
+      address?: string | null;
+    } | null;
   },
   options: ChequeLedgerPdfOptions = {}
 ): Promise<jsPDF> {
   const rawRows = reportData.tableItems || [];
   const mappedRows = formatChequeLedgerPdfRows(rawRows);
+  const selectedCustomer = options.selectedCustomer || reportData.selectedCustomer || null;
 
   const logoData = await loadLogoAsDataUrl();
 
@@ -209,6 +224,22 @@ export async function generateChequeLedgerPdf(
   };
 
   let curY = drawMasterHeader(32);
+
+  // Customer scope banner in Corporate Monochrome A4 PDF metadata block
+  const customerDetails = selectedCustomer
+    ? [selectedCustomer.phone, selectedCustomer.city].filter(Boolean).join(' • ')
+    : '';
+  const customerMetaLabel = selectedCustomer
+    ? customerDetails
+      ? `CUSTOMER: ${selectedCustomer.name} (${customerDetails})`
+      : `CUSTOMER: ${selectedCustomer.name}`
+    : 'CUSTOMER: All Customers';
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(0, 0, 0);
+  doc.text(customerMetaLabel, startX, curY);
+  curY += 12;
 
   const summary = reportData.summary || {};
   const kpiCards = [
@@ -367,7 +398,10 @@ export async function generateChequeLedgerPdf(
   drawStandardReportFooter(doc, 'Cheque Ledger Report', startX, rightMargin);
 
   const dateTag = formatLocalYMD(new Date());
-  const filename = options.filename || `reliance-cheque-ledger-${dateTag}.pdf`;
+  const customerSlug = selectedCustomer?.name
+    ? `-${String(selectedCustomer.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)}`
+    : '';
+  const filename = options.filename || `reliance-cheque-ledger${customerSlug}-${dateTag}.pdf`;
   doc.save(filename);
 
   return doc;

@@ -21,6 +21,7 @@ import {
   exportDailySewnExcel,
   generateCustomersDirectoryPdf,
   generateProductShopDistributionPdf,
+  generateChequeLedgerPdf,
   matchProductionStage,
   getProductionStageConfig,
   buildProductionExportFilename,
@@ -259,6 +260,17 @@ export const ReportsPage: React.FC = () => {
   const [previewCustomer, setPreviewCustomer] = useState<any>(null);
   const [previewCustomerModalOpen, setPreviewCustomerModalOpen] = useState<boolean>(false);
 
+  // Cheque Ledger: Searchable Customer Combobox State
+  const [chequeCustomers, setChequeCustomers] = useState<Array<{
+    id: number;
+    name: string;
+    phone?: string | null;
+    city?: string | null;
+  }>>([]);
+  const [selectedChequeCustomerId, setSelectedChequeCustomerId] = useState<string>(() =>
+    searchParams.get('section') === 'cheques' ? (searchParams.get('customerId') || '') : ''
+  );
+
   // Fetch Staff / Sales Reps for report filtering
   useEffect(() => {
     get<any[]>('/users')
@@ -276,6 +288,41 @@ export const ReportsPage: React.FC = () => {
       .then((data) => setExpenseCategories(Array.isArray(data) ? data : []))
       .catch(() => {});
   }, []);
+
+  // Fetch Customers list for Cheque Ledger customer-by-customer combobox
+  useEffect(() => {
+    get<any>('/customers')
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.customers || res?.data || []);
+        setChequeCustomers(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+  }, []);
+
+  const chequeCustomerOptions: SearchableSelectOption[] = useMemo(() => {
+    const sorted = [...chequeCustomers].sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''))
+    );
+    return [
+      { value: '', label: 'All Customers' },
+      ...sorted.map((c) => {
+        const town = c.city ? ` • ${c.city}` : '';
+        const phone = c.phone ? ` (${c.phone})` : '';
+        return {
+          value: String(c.id),
+          label: `${c.name}${town}${phone}`,
+        };
+      }),
+    ];
+  }, [chequeCustomers]);
+
+  const selectedChequeCustomer = useMemo(() => {
+    if (!selectedChequeCustomerId) return null;
+    if (reportData?.selectedCustomer && String(reportData.selectedCustomer.id) === selectedChequeCustomerId) {
+      return reportData.selectedCustomer;
+    }
+    return chequeCustomers.find((c) => String(c.id) === selectedChequeCustomerId) || null;
+  }, [selectedChequeCustomerId, reportData?.selectedCustomer, chequeCustomers]);
 
   const expensePrimaryCategoryOptions: SearchableSelectOption[] = useMemo(() => [
     { value: 'all', label: 'All Primary Categories' },
@@ -397,6 +444,9 @@ export const ReportsPage: React.FC = () => {
       if (chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL') {
         nextParams.set('description', chequeDescriptionFilter);
       }
+      if (selectedChequeCustomerId) {
+        nextParams.set('customerId', selectedChequeCustomerId);
+      }
     }
     if (activeModule === 'product-shops' && selectedProductShopId !== 'ALL') {
       nextParams.set('productId', selectedProductShopId);
@@ -439,6 +489,7 @@ export const ReportsPage: React.FC = () => {
     productionViewMode,
     activeChequeTab,
     chequeDescriptionFilter,
+    selectedChequeCustomerId,
     selectedProductShopId,
     customerDueStatus,
     customerTypeFilter,
@@ -542,6 +593,9 @@ export const ReportsPage: React.FC = () => {
     if (activeModule === 'cheques' && chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL') {
       params.set('description', chequeDescriptionFilter);
     }
+    if (activeModule === 'cheques' && selectedChequeCustomerId) {
+      params.set('customerId', selectedChequeCustomerId);
+    }
 
     if (activePreset === 'custom' && customRange?.from) {
       const startStr = format(customRange.from, 'yyyy-MM-dd');
@@ -603,7 +657,7 @@ export const ReportsPage: React.FC = () => {
   useEffect(() => {
     fetchReport();
     setCurrentPage(1);
-  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionProductId, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId, chequeDescriptionFilter]);
+  }, [activeModule, activePreset, selectedUserId, selectedCategoryId, selectedSubCategoryId, customFromTime, customToTime, productionStageFilter, productionProductId, productionViewMode, customerDueStatus, customerTypeFilter, customerSortBy, monthlyMonth, monthlyYear, monthlyTown, monthlyCustomerId, selectedProductShopId, chequeDescriptionFilter, selectedChequeCustomerId]);
 
   /**
    * Defensive Date Range Change Handler for Reports module.
@@ -706,6 +760,66 @@ export const ReportsPage: React.FC = () => {
       toast.success(`${activeTabItem.label} PDF report exported successfully!`);
     } catch (err: any) {
       toast.error(err.message || 'Failed to download module PDF report');
+    } finally {
+      setDownloadingActivePdf(false);
+    }
+  };
+
+  // 1b. Client-side Customer-Scoped Cheque Ledger Corporate Monochrome PDF Export
+  const handleDownloadChequesPdf = async () => {
+    try {
+      setDownloadingActivePdf(true);
+      if (!reportData) return;
+
+      const rawItems =
+        activeChequeTab === 'PENDING'
+          ? (reportData.pendingCheques || [])
+          : activeChequeTab === 'REALIZED'
+          ? (reportData.realizedCheques || [])
+          : activeChequeTab === 'BOUNCED'
+          ? (reportData.bouncedCheques || [])
+          : (reportData.tableItems || []);
+
+      const q = searchQuery.trim().toLowerCase();
+      const filteredItems = q
+        ? rawItems.filter((row: any) =>
+            Object.values(row).some((val) => String(val || '').toLowerCase().includes(q))
+          )
+        : rawItems;
+
+      const filterNotes: string[] = [];
+      if (activeChequeTab !== 'ALL') {
+        filterNotes.push(activeChequeTab === 'BOUNCED' ? 'RETURNED' : activeChequeTab);
+      }
+      if (chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL') {
+        filterNotes.push(chequeDescriptionFilter === '__EMPTY__' ? 'No Description' : chequeDescriptionFilter);
+      }
+      if (q) {
+        filterNotes.push(`Search: "${searchQuery.trim()}"`);
+      }
+
+      await generateChequeLedgerPdf(
+        {
+          summary: chequeDisplaySummary,
+          tableItems: filteredItems,
+          dateFilter: reportData.dateFilter,
+          selectedCustomer: selectedChequeCustomer,
+        },
+        {
+          dateRangeLabel: formattedSelectedBadge,
+          filterNote: filterNotes.length > 0 ? filterNotes.join(' • ') : undefined,
+          selectedCustomer: selectedChequeCustomer,
+          generatedBy: user?.name ? `${user.name} (${user.role || 'Staff'})` : undefined,
+        }
+      );
+
+      toast.success(
+        selectedChequeCustomer
+          ? `Downloaded Cheque Ledger PDF for ${selectedChequeCustomer.name}`
+          : 'Cheque Ledger PDF downloaded successfully!'
+      );
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate Cheque Ledger PDF');
     } finally {
       setDownloadingActivePdf(false);
     }
@@ -1696,13 +1810,11 @@ export const ReportsPage: React.FC = () => {
       '',
     ];
 
-    const tabSlug = activeChequeTab === 'BOUNCED' ? 'returned' : activeChequeTab.toLowerCase();
-    const descSlug =
-      chequeDescriptionFilter && chequeDescriptionFilter !== 'ALL'
-        ? `-${chequeDescriptionFilter === '__EMPTY__' ? 'untagged' : chequeDescriptionFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`
-        : '';
+    const custSlug = selectedChequeCustomer?.name
+      ? `-${String(selectedChequeCustomer.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)}`
+      : '';
     exportToXlsx({
-      filename: `cheque-ledger-${tabSlug}${descSlug}-${formatLocalYMD(new Date())}.xlsx`,
+      filename: `reliance-cheque-ledger${custSlug}-${formatLocalYMD(new Date())}.xlsx`,
       sheetName: `Cheques - ${activeChequeTab === 'BOUNCED' ? 'RETURNED' : activeChequeTab}`,
       headers,
       rows,
@@ -1711,7 +1823,11 @@ export const ReportsPage: React.FC = () => {
       currencyColumns: [8],
       minColWidths: [18, 22, 16, 16, 16, 24, 16, 26, 18, 14, 20],
     });
-    toast.success('Cheque ledger exported to Excel successfully!');
+    toast.success(
+      selectedChequeCustomer
+        ? `Exported Cheques Excel for ${selectedChequeCustomer.name}!`
+        : 'Cheque ledger exported to Excel successfully!'
+    );
   };
 
   /**
@@ -2710,7 +2826,13 @@ export const ReportsPage: React.FC = () => {
                 side="top"
               >
                 <Button
-                  onClick={activeModule === 'production' ? handleDownloadMaterialPdf : handleDownloadActivePdf}
+                  onClick={
+                    activeModule === 'production'
+                      ? handleDownloadMaterialPdf
+                      : activeModule === 'cheques'
+                      ? handleDownloadChequesPdf
+                      : handleDownloadActivePdf
+                  }
                   disabled={(activeModule === 'production' ? downloadingMaterialPdf : downloadingActivePdf) || loading || !reportData}
                   variant="outline"
                   className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 shadow-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
@@ -3252,6 +3374,40 @@ export const ReportsPage: React.FC = () => {
               </div>
             )}
 
+            {/* Cheque Ledger: Searchable Customer Combobox */}
+            {activeModule === 'cheques' && (
+              <div className="w-full sm:w-64 lg:w-72 min-w-0 shrink-0 flex items-center gap-1">
+                <div className="flex-1 min-w-0">
+                  <SearchableSelect
+                    value={selectedChequeCustomerId}
+                    onValueChange={(val) => {
+                      setSelectedChequeCustomerId(val || '');
+                      setCurrentPage(1);
+                    }}
+                    options={chequeCustomerOptions}
+                    placeholder="All Customers"
+                    searchPlaceholder="Search customer name, phone, town..."
+                    dark={dark}
+                    className="h-8 text-xs rounded-lg w-full"
+                  />
+                </div>
+                {selectedChequeCustomerId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedChequeCustomerId('');
+                      setCurrentPage(1);
+                    }}
+                    className="h-8 w-8 rounded-lg border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:border-rose-300 dark:hover:border-rose-800 shrink-0 cursor-pointer transition-colors"
+                    title="Clear Customer Filter"
+                    aria-label="Clear Customer Filter"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Product-Wise Shop Distribution: Searchable Product Selector */}
             {activeModule === 'product-shops' && (
               <div className="w-full sm:w-64 lg:w-72 min-w-0 shrink-0">
@@ -3494,6 +3650,32 @@ export const ReportsPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-6">
+          {/* Active Customer Filter Chip for Cheque Ledger */}
+          {activeModule === 'cheques' && selectedChequeCustomer && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-semibold text-indigo-900 dark:text-indigo-200">
+                  Showing Cheques for:{' '}
+                  <strong className="font-bold">
+                    {selectedChequeCustomer.name}
+                    {selectedChequeCustomer.city ? ` • ${selectedChequeCustomer.city}` : ''}
+                  </strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedChequeCustomerId('');
+                  setCurrentPage(1);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition-colors"
+              >
+                <X className="size-3" />
+                <span>Clear</span>
+              </button>
+            </div>
+          )}
+
           {/* Quick Summary Metric Cards */}
           <div className={`grid ${
             activeModule === 'production'
