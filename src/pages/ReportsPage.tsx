@@ -1762,7 +1762,7 @@ export const ReportsPage: React.FC = () => {
       return;
     }
 
-    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Received Date', 'Invoice', 'Customer', 'Phone', 'Description', 'Amount (Rs.)', 'Status', 'Maturity Alert'];
+    const headers = ['Cheque Number', 'Bank', 'Maturity Date', 'Invoice', 'Customer', 'Phone', 'Description', 'Amount (Rs.)', 'Status', 'Maturity Alert', 'Received Date'];
     let sumAmount = 0;
 
     const rows = items.map((r: any) => {
@@ -1785,7 +1785,6 @@ export const ReportsPage: React.FC = () => {
         String(r.chequeNumber || ''),
         String(r.bankName || ''),
         String(r.chequeDate || ''),
-        String(rcvdYmd || ''),
         String(r.invoiceNumber || ''),
         String(r.customerName || ''),
         String(r.customerPhone || ''),
@@ -1793,6 +1792,7 @@ export const ReportsPage: React.FC = () => {
         amt,
         String(statusDisplay),
         String(alertDisplay),
+        String(rcvdYmd || ''),
       ];
     });
 
@@ -1804,8 +1804,8 @@ export const ReportsPage: React.FC = () => {
       '',
       '',
       '',
-      '',
       sumAmount,
+      '',
       '',
       '',
     ];
@@ -1819,9 +1819,9 @@ export const ReportsPage: React.FC = () => {
       headers,
       rows,
       footerRow,
-      textColumns: [0, 1, 2, 3, 4, 5, 6, 7, 9, 10],
-      currencyColumns: [8],
-      minColWidths: [18, 22, 16, 16, 16, 24, 16, 26, 18, 14, 20],
+      textColumns: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10],
+      currencyColumns: [7],
+      minColWidths: [18, 22, 16, 16, 24, 16, 26, 18, 14, 20, 16],
     });
     toast.success(
       selectedChequeCustomer

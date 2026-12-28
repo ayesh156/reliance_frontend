@@ -272,24 +272,17 @@ export async function generateChequeLedgerPdf(
 
   curY += cardHeight + 10;
 
-  // Compact legend explaining per-date quantity/return notation
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.setTextColor(90, 90, 90);
-  doc.text('Legend: DATE column shows YYYY-MM-DD (Qty) for dispatches and (-Qty R) for returns.', startX, curY);
-  curY += 8;
-
   const tableData = mappedRows.map((r) => [
     r.chequeNumber,
     r.bankName,
     r.chequeDate,
-    r.receivedDateYmd || '-',
     r.invoiceNumber,
     r.customerName,
     r.chequeDescription,
     formatAmountNum(r.amount),
     r.displayStatus,
     r.alert,
+    r.receivedDateYmd || '-',
   ]);
 
   const totalAmount = mappedRows.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
@@ -298,13 +291,13 @@ export async function generateChequeLedgerPdf(
     startY: curY,
     margin: { left: startX, right: pageWidth - rightMargin, top: 36, bottom: 45 },
     theme: 'plain',
-    head: [['CHQ #', 'BANK', 'MAT. DATE', 'RCVD', 'INV #', 'CUSTOMER', 'DESCRIPTION', 'AMOUNT (RS.)', 'STATUS', 'ALERT']],
+    head: [['CHQ #', 'BANK', 'MAT. DATE', 'INV #', 'CUSTOMER', 'DESCRIPTION', 'AMOUNT (RS.)', 'STATUS', 'ALERT', 'RCVD']],
     body: tableData,
     foot: [
       [
-        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 7, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `TOTAL (${mappedRows.length} CHEQUES)`, colSpan: 6, styles: { halign: 'right', fontStyle: 'bold' } },
         { content: formatAmountNum(totalAmount), styles: { halign: 'right', fontStyle: 'bold' } },
-        { content: '', colSpan: 2 },
+        { content: '', colSpan: 3 },
       ],
     ],
     headStyles: {
@@ -337,13 +330,13 @@ export async function generateChequeLedgerPdf(
       0: { cellWidth: 46, halign: 'left', fontStyle: 'bold' },
       1: { cellWidth: 38, halign: 'left' },
       2: { cellWidth: 46, halign: 'left' },
-      3: { cellWidth: 46, halign: 'left' },
-      4: { cellWidth: 38, halign: 'left' },
-      5: { cellWidth: 62, halign: 'left' },
-      6: { cellWidth: 80.28, halign: 'left' },
-      7: { cellWidth: 54, halign: 'right' },
-      8: { cellWidth: 48, halign: 'center', fontStyle: 'bold' },
-      9: { cellWidth: 52, halign: 'center' },
+      3: { cellWidth: 38, halign: 'left' },
+      4: { cellWidth: 62, halign: 'left' },
+      5: { cellWidth: 80.28, halign: 'left' },
+      6: { cellWidth: 54, halign: 'right' },
+      7: { cellWidth: 48, halign: 'center', fontStyle: 'bold' },
+      8: { cellWidth: 52, halign: 'center' },
+      9: { cellWidth: 46, halign: 'left' },
     },
     rowPageBreak: 'avoid',
     pageBreak: 'auto',
