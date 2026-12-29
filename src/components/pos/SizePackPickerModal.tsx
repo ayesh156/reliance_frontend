@@ -207,52 +207,68 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
             shortfalls.push({ size: entry.size, available: alloc, requested: req });
           }
         }
-      } else if (hasExplicitSizeStock && unsizedStock > 0) {
-        // Case B: Hybrid variant — Pass 1 uses per-size stock, Pass 2 draws overflow from unsized pool
-        let remainingUnsizedPool = unsizedStock;
+      } else {
+        // Case B (Hybrid: hasExplicitSizeStock && unsizedStock > 0) & Case C (Legacy Unsized: !hasExplicitSizeStock)
+        // Pass 1: Allocate from each size's tracked stock (0 for legacy unsized)
         let remainingTotal = effectiveTotalStock;
-
-        for (const entry of sizeEntries) {
-          const req = Math.max(0, Math.floor(Number(targetPerSizeMap[entry.size]) || 0));
-          if (req <= 0) continue;
-          const fromSized = Math.min(req, Math.max(0, entry.stock), remainingTotal);
-          if (fromSized > 0) {
-            breakdown[entry.size] = fromSized;
-            remainingTotal -= fromSized;
+        if (hasExplicitSizeStock) {
+          for (const entry of sizeEntries) {
+            const req = Math.max(0, Math.floor(Number(targetPerSizeMap[entry.size]) || 0));
+            if (req <= 0) continue;
+            const fromSized = Math.min(req, Math.max(0, entry.stock), remainingTotal);
+            if (fromSized > 0) {
+              breakdown[entry.size] = fromSized;
+              remainingTotal -= fromSized;
+            }
           }
+        }
+
+        // Pass 2: Evenly distribute remaining unsized pool across sizes that are still short of their target
+        // (using water-filling / largest-remainder so 23 pcs across 5 sizes yields 5,5,5,4,4 instead of 5,5,5,5,3)
+        let remainingPool = hasExplicitSizeStock ? Math.min(unsizedStock, remainingTotal) : remainingTotal;
+        const needers = sizeEntries
+          .map((entry) => {
+            const req = Math.max(0, Math.floor(Number(targetPerSizeMap[entry.size]) || 0));
+            const cur = breakdown[entry.size] || 0;
+            return { size: entry.size, req, cur, need: Math.max(0, req - cur) };
+          })
+          .filter((n) => n.need > 0);
+
+        while (remainingPool > 0 && needers.length > 0) {
+          const active = needers.filter((n) => n.cur < n.req);
+          if (active.length === 0) break;
+          let progressed = false;
+          if (remainingPool >= active.length) {
+            const evenAdd = Math.floor(remainingPool / active.length);
+            for (const item of active) {
+              const add = Math.min(evenAdd, item.req - item.cur, remainingPool);
+              if (add > 0) {
+                item.cur += add;
+                breakdown[item.size] = item.cur;
+                remainingPool -= add;
+                progressed = true;
+              }
+            }
+          } else {
+            for (const item of active) {
+              if (remainingPool <= 0) break;
+              if (item.cur < item.req) {
+                item.cur += 1;
+                breakdown[item.size] = item.cur;
+                remainingPool -= 1;
+                progressed = true;
+              }
+            }
+          }
+          if (!progressed) break;
         }
 
         for (const entry of sizeEntries) {
           const req = Math.max(0, Math.floor(Number(targetPerSizeMap[entry.size]) || 0));
           if (req <= 0) continue;
-          const current = breakdown[entry.size] || 0;
-          const short = req - current;
-          if (short > 0 && remainingUnsizedPool > 0 && remainingTotal > 0) {
-            const take = Math.min(short, remainingUnsizedPool, remainingTotal);
-            if (take > 0) {
-              breakdown[entry.size] = current + take;
-              remainingUnsizedPool -= take;
-              remainingTotal -= take;
-            }
-          }
           const finalForSize = breakdown[entry.size] || 0;
           if (finalForSize < req) {
             shortfalls.push({ size: entry.size, available: finalForSize, requested: req });
-          }
-        }
-      } else {
-        // Case C: Legacy unsized variant — cap total across sizes so sum(finalQty) <= effectiveTotalStock
-        let remainingTotal = effectiveTotalStock;
-        for (const entry of sizeEntries) {
-          const req = Math.max(0, Math.floor(Number(targetPerSizeMap[entry.size]) || 0));
-          if (req <= 0) continue;
-          const alloc = Math.min(req, remainingTotal);
-          if (alloc > 0) {
-            breakdown[entry.size] = alloc;
-            remainingTotal -= alloc;
-          }
-          if (alloc < req) {
-            shortfalls.push({ size: entry.size, available: alloc, requested: req });
           }
         }
       }
@@ -513,6 +529,8 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                   ? 'Unlimited Return Qty'
                   : hasExplicitSizeStock && unsizedStock > 0
                   ? `Sized: ${sizedStock} • General/Unsized: ${unsizedStock} • Avail: ${effectiveTotalStock}`
+                  : !hasExplicitSizeStock
+                  ? `General/Unsized Stock: ${effectiveTotalStock} pcs`
                   : `Stock: ${effectiveTotalStock}`}
               </span>
             </div>
@@ -667,21 +685,32 @@ export const SizePackPickerModal: React.FC<SizePackPickerModalProps> = ({
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 font-mono text-xs font-bold text-slate-900 dark:text-zinc-100">
                       Size {entry.size}
                     </span>
-                    {enforceStockCap && (
+                    {enforceStockCap && hasExplicitSizeStock && (
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                           isOutOfStock
                             ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                            : (hasExplicitSizeStock ? entry.stock : maxAllowed) < 5
+                            : entry.stock < 5
                             ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                             : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                         }`}
                       >
                         {isOutOfStock
                           ? 'Out of Stock'
-                          : hasExplicitSizeStock
-                          ? `Avail: ${entry.stock}`
-                          : `Avail: ${maxAllowed}`}
+                          : unsizedStock > 0
+                          ? `Sized: ${entry.stock}`
+                          : `Avail: ${entry.stock}`}
+                      </span>
+                    )}
+                    {enforceStockCap && !hasExplicitSizeStock && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          isOutOfStock
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'
+                        }`}
+                      >
+                        {isOutOfStock ? 'Out of Stock' : 'Unsized Pool'}
                       </span>
                     )}
                   </div>
