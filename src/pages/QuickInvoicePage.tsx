@@ -206,7 +206,8 @@ export const QuickInvoicePage: React.FC = () => {
     initialBreakdown?: SizeBreakdownMap | null;
     isReturnMode: boolean;
     editCartIndex?: number | null;
-  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null });
+    reservedCartQty?: number;
+  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null, reservedCartQty: 0 });
   const lastSizeModalClosedAtRef = useRef<number>(0);
 
 
@@ -1153,9 +1154,18 @@ export const QuickInvoicePage: React.FC = () => {
       return;
     }
 
-    if (targetQty > variant.stock && !isReturnBillMode) {
-      toast.warn(`Only ${variant.stock} available in stock for "${variant.product.name}"`);
-      targetQty = variant.stock;
+    const existingIdxForCheck = cart.findIndex((i) => i.variantId === variant.id && (isReturnBillMode ? i.isReturn : !i.isReturn));
+    const otherSaleTotal = isReturnBillMode
+      ? 0
+      : cart
+          .filter((i, idx) => idx !== existingIdxForCheck && i.variantId === variant.id && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
+    const maxAllowed = Math.max(0, variant.stock - otherSaleTotal);
+
+    if (targetQty > maxAllowed && !isReturnBillMode) {
+      toast.warn(`Only ${maxAllowed} available in stock for "${variant.product.name}"`);
+      targetQty = maxAllowed;
+      if (targetQty <= 0) return;
     }
 
     const price = pricingMode === 'WHOLESALE' ? variant.wholesalePrice : variant.retailPrice;
@@ -1664,13 +1674,19 @@ export const QuickInvoicePage: React.FC = () => {
   };
 
   /**
-   * Opens the Size & Pack Picker Modal from a catalog product card.
+   * Opens the Size & Pack Picker Modal from a catalog product card,
+   * accounting for any quantity of this variant already reserved in other cart lines.
    */
   const handleOpenSizePickerForCatalog = (v: CatalogVariant) => {
     const existingIdx = cart.findIndex(
       (i) => i.variantId === v.id && (isReturnBillMode ? i.isReturn : !i.isReturn)
     );
     const existingItem = existingIdx >= 0 ? cart[existingIdx] : null;
+    const reservedCartQty = isReturnBillMode
+      ? 0
+      : cart
+          .filter((i, idx) => idx !== existingIdx && i.variantId === v.id && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
     setSizePickerState({
       isOpen: true,
       variant: {
@@ -1687,14 +1703,22 @@ export const QuickInvoicePage: React.FC = () => {
       initialBreakdown: existingItem?.sizeBreakdown || null,
       isReturnMode: isReturnBillMode,
       editCartIndex: existingIdx >= 0 ? existingIdx : null,
+      reservedCartQty,
     });
   };
 
   /**
-   * Opens the Size & Pack Picker Modal directly from an active cart line.
+   * Opens the Size & Pack Picker Modal directly from an active cart line,
+   * accounting for any quantity of this variant already reserved in other cart lines.
    */
   const handleOpenSizePickerForCart = (item: CartItem, idx: number) => {
     const matchedCatalog = catalog.find((c) => c.id === item.variantId);
+    const isRet = Boolean(item.isReturn || isReturnBillMode);
+    const reservedCartQty = isRet
+      ? 0
+      : cart
+          .filter((i, iIdx) => iIdx !== idx && i.variantId === item.variantId && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
     setSizePickerState({
       isOpen: true,
       variant: {
@@ -1709,8 +1733,9 @@ export const QuickInvoicePage: React.FC = () => {
         sizeStep: matchedCatalog?.sizeStep || 2,
       },
       initialBreakdown: item.sizeBreakdown || null,
-      isReturnMode: Boolean(item.isReturn || isReturnBillMode),
+      isReturnMode: isRet,
       editCartIndex: idx,
+      reservedCartQty,
     });
   };
 
@@ -5809,6 +5834,8 @@ export const QuickInvoicePage: React.FC = () => {
         priceTier={pricingMode}
         initialBreakdown={sizePickerState.initialBreakdown}
         isReturnMode={sizePickerState.isReturnMode}
+        allowExceedStock={sizePickerState.isReturnMode}
+        reservedCartQty={sizePickerState.reservedCartQty || 0}
         onApply={handleApplySizePack}
       />
     </div>

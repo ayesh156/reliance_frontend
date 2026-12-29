@@ -606,17 +606,24 @@ export const OrderCreatePage: React.FC = () => {
     initialBreakdown?: SizeBreakdownMap | null;
     isReturnMode: boolean;
     editCartIndex?: number | null;
-  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null });
+    reservedCartQty?: number;
+  }>({ isOpen: false, variant: null, initialBreakdown: null, isReturnMode: false, editCartIndex: null, reservedCartQty: 0 });
   const lastSizeModalClosedAtRef = useRef<number>(0);
 
   /**
-   * Opens the Size & Pack Picker Modal from a catalog product card.
+   * Opens the Size & Pack Picker Modal from a catalog product card,
+   * accounting for any quantity of this variant already reserved in other cart lines.
    */
   const handleOpenSizePickerForCatalog = (v: CatalogVariantItem) => {
     const existingIdx = cart.findIndex(
       (i) => i.variantId === v.id && (isReturnOrderMode ? i.isReturn : !i.isReturn)
     );
     const existingItem = existingIdx >= 0 ? cart[existingIdx] : null;
+    const reservedCartQty = isReturnOrderMode
+      ? 0
+      : cart
+          .filter((i, idx) => idx !== existingIdx && i.variantId === v.id && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
     setSizePickerState({
       isOpen: true,
       variant: {
@@ -633,14 +640,22 @@ export const OrderCreatePage: React.FC = () => {
       initialBreakdown: existingItem?.sizeBreakdown || null,
       isReturnMode: isReturnOrderMode,
       editCartIndex: existingIdx >= 0 ? existingIdx : null,
+      reservedCartQty,
     });
   };
 
   /**
-   * Opens the Size & Pack Picker Modal directly from an order cart line.
+   * Opens the Size & Pack Picker Modal directly from an order cart line,
+   * accounting for any quantity of this variant already reserved in other cart lines.
    */
   const handleOpenSizePickerForCart = (item: OrderCartItem, idx: number) => {
     const matchedCatalog = catalogVariants.find((c) => c.id === item.variantId);
+    const isRet = Boolean(item.isReturn || isReturnOrderMode);
+    const reservedCartQty = isRet
+      ? 0
+      : cart
+          .filter((i, iIdx) => iIdx !== idx && i.variantId === item.variantId && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
     setSizePickerState({
       isOpen: true,
       variant: {
@@ -655,8 +670,9 @@ export const OrderCreatePage: React.FC = () => {
         sizeStep: matchedCatalog?.sizeStep || 2,
       },
       initialBreakdown: item.sizeBreakdown || null,
-      isReturnMode: Boolean(item.isReturn || isReturnOrderMode),
+      isReturnMode: isRet,
       editCartIndex: idx,
+      reservedCartQty,
     });
   };
 
@@ -712,9 +728,18 @@ export const OrderCreatePage: React.FC = () => {
       return;
     }
 
-    if (targetQty > variant.stock && !isReturnOrderMode) {
-      toast.warn(`Only ${variant.stock} available in stock for "${variant.productName}"`);
-      targetQty = variant.stock;
+    const existingIdxForCheck = cart.findIndex((i) => i.variantId === variant.id && (isReturnOrderMode ? i.isReturn : !i.isReturn));
+    const otherSaleTotal = isReturnOrderMode
+      ? 0
+      : cart
+          .filter((i, idx) => idx !== existingIdxForCheck && i.variantId === variant.id && !i.isReturn)
+          .reduce((sum, i) => sum + i.quantity, 0);
+    const maxAllowed = Math.max(0, variant.stock - otherSaleTotal);
+
+    if (targetQty > maxAllowed && !isReturnOrderMode) {
+      toast.warn(`Only ${maxAllowed} remaining in stock for "${variant.productName}"`);
+      targetQty = maxAllowed;
+      if (targetQty <= 0) return;
     }
 
     const defaultPrice = Number(
@@ -3296,6 +3321,8 @@ export const OrderCreatePage: React.FC = () => {
         priceTier="WHOLESALE"
         initialBreakdown={sizePickerState.initialBreakdown}
         isReturnMode={sizePickerState.isReturnMode}
+        allowExceedStock={sizePickerState.isReturnMode}
+        reservedCartQty={sizePickerState.reservedCartQty || 0}
         onApply={handleApplySizePack}
       />
     </div>
