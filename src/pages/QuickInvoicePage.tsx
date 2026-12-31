@@ -3546,8 +3546,8 @@ export const QuickInvoicePage: React.FC = () => {
             </div>
           )}
 
-          {/* Cart Items List */}
-          <div className="divide-y divide-slate-100 dark:divide-zinc-800/50 space-y-0.5">
+          {/* Cart Items List (Full-Width 3-Row Cards for Active Order & Edit Invoice) */}
+          <div className="space-y-2">
             {cart.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-1 text-slate-400 dark:text-zinc-500 text-xs py-8">
                 <ShoppingCart className="size-8 opacity-25" />
@@ -3565,150 +3565,162 @@ export const QuickInvoicePage: React.FC = () => {
                 return (
                   <div
                     key={item.itemKey || `${item.variantId}_${idx}`}
-                    className={`py-1.5 flex flex-col group px-1.5 rounded-lg transition-colors ${
+                    className={`rounded-xl border p-2.5 space-y-1.5 transition-colors group ${
                       item.isReturn
-                        ? 'bg-rose-50/80 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60'
-                        : 'hover:bg-slate-50/60 dark:hover:bg-zinc-800/30'
+                        ? 'bg-rose-50/80 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60'
+                        : 'border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-slate-300 dark:hover:border-zinc-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      {/* Product Name & Variant Details */}
-                      <div className="min-w-0 flex-1 pr-1.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h5 className="font-semibold text-xs text-slate-900 dark:text-white leading-tight break-words line-clamp-2" title={item.name}>
-                            {item.name}
-                          </h5>
-                          {item.isReturn && (
-                            <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-rose-500 text-rose-600 bg-rose-100/60 dark:bg-rose-950/60 font-bold shrink-0">
-                              RETURN
-                            </Badge>
-                          )}
-                        </div>
-                        {variantDesc && (
-                          <p
-                            className="truncate max-w-[170px] text-[11px] text-muted-foreground text-slate-500 dark:text-zinc-400 mt-0.5"
-                            title={variantDesc}
-                          >
-                            {variantDesc}
-                          </p>
+                    {/* Row 1: Full-Width Product Name (unclipped) + Compact Remove Action */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+                        <h5 className="font-semibold text-[13px] leading-snug text-slate-900 dark:text-white whitespace-normal break-words">
+                          {item.name}
+                        </h5>
+                        {item.isReturn && (
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-rose-500 text-rose-600 bg-rose-100/60 dark:bg-rose-950/60 font-bold shrink-0">
+                            RETURN
+                          </Badge>
                         )}
-                        {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenSizePickerForCart(item, idx)}
-                            className="flex flex-wrap gap-1 mt-1 text-left cursor-pointer group/pills"
-                            title="Click to edit size breakdown"
-                          >
-                            {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
-                              <span
-                                key={sz}
-                                className="px-1 py-0 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[9.5px] font-semibold group-hover/pills:border-blue-400"
-                              >
-                                {sz}:{item.sizeBreakdown![sz]}
-                              </span>
-                            ))}
-                          </button>
-                        )}
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5 flex items-center flex-wrap gap-1">
-                          {editingPriceIndex === idx ? (
-                            <div className="inline-flex items-center gap-1">
-                              <span>Rs.</span>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                autoFocus
-                                value={tempPriceInput}
-                                onChange={(e) => setTempPriceInput(e.target.value)}
-                                onFocus={(e) => e.target.select()}
-                                onBlur={() => handleApplyDirectPrice(idx)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') handleApplyDirectPrice(idx);
-                                  else if (e.key === 'Escape') setEditingPriceIndex(null);
-                                }}
-                                className="w-16 h-5 px-1 text-xs font-mono font-bold rounded border border-emerald-500 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white"
-                              />
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPriceIndex(idx);
-                                setTempPriceInput(String(item.unitPrice));
-                              }}
-                              className="hover:underline flex items-center gap-0.5 cursor-pointer text-slate-600 dark:text-zinc-300"
-                              title="Click to edit unit price"
-                            >
-                              <span>@ Rs. {item.unitPrice.toLocaleString()}</span>
-                              <Pencil className="size-2 text-slate-400" />
-                            </button>
-                          )}
-                          {!item.isReturn && Number(item.discount || 0) > 0 && (
-                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono">
-                              (-Rs. {Number(item.discount).toLocaleString()})
-                            </span>
-                          )}
-                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(idx)}
+                        className="shrink-0 p-1 -mt-0.5 -mr-0.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:text-zinc-500 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 transition-colors cursor-pointer flex items-center justify-center"
+                        title="Remove item"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
 
-                      {/* Compact Quantity Stepper */}
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateQty(idx, -1)}
-                          className="size-6 rounded-md bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer select-none active:scale-95"
-                          title="Decrease quantity"
-                        >
-                          <Minus className="size-3" />
-                        </button>
-
-                        {/* Direct Decimal Quantity Input */}
-                        {editingQtyIndex === idx ? (
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            autoFocus
-                            value={tempQtyInput}
-                            onChange={(e) => {
-                              const val = e.target.value.replace(/[^0-9.]/g, '');
-                              const parts = val.split('.');
-                              const cleanVal = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : val;
-                              setTempQtyInput(cleanVal);
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            onBlur={() => handleApplyDirectQty(idx)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleApplyDirectQty(idx);
-                              } else if (e.key === 'Escape') {
-                                setEditingQtyIndex(null);
-                              }
-                            }}
-                            className="w-10 h-6 text-center font-mono text-xs font-bold bg-white dark:bg-zinc-900 border border-emerald-500 rounded text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                          />
+                    {/* Row 2: Full-Width Variant Metadata, Editable Unit Price & Horizontal Size Chips */}
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {variantDesc && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                            {variantDesc}
+                          </span>
+                        )}
+                        {editingPriceIndex === idx ? (
+                          <div className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-600 dark:text-zinc-300">
+                            <span>Rs.</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              autoFocus
+                              value={tempPriceInput}
+                              onChange={(e) => setTempPriceInput(e.target.value)}
+                              onFocus={(e) => e.target.select()}
+                              onBlur={() => handleApplyDirectPrice(idx)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleApplyDirectPrice(idx);
+                                else if (e.key === 'Escape') setEditingPriceIndex(null);
+                              }}
+                              className="w-16 h-5 px-1 text-xs font-mono font-bold rounded border border-emerald-500 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white"
+                            />
+                          </div>
                         ) : (
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingQtyIndex(idx);
-                              setTempQtyInput(String(item.quantity));
+                              setEditingPriceIndex(idx);
+                              setTempPriceInput(String(item.unitPrice));
                             }}
-                            className="min-w-6 h-6 px-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/60 font-mono text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center justify-center cursor-pointer transition-colors border border-transparent hover:border-emerald-300 dark:hover:border-emerald-700 select-none"
-                            title="Click to type quantity directly"
+                            className="text-[11px] text-slate-600 dark:text-zinc-300 font-mono hover:underline flex items-center gap-0.5 cursor-pointer"
+                            title="Click to edit unit price"
                           >
-                            {item.quantity}
+                            <span>@ Rs. {item.unitPrice.toLocaleString()}</span>
+                            <Pencil className="size-2.5 text-slate-400" />
                           </button>
                         )}
+                        {!item.isReturn && Number(item.discount || 0) > 0 && (
+                          <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono">
+                            (-Rs. {Number(item.discount).toLocaleString()})
+                          </span>
+                        )}
+                      </div>
 
+                      {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
                         <button
                           type="button"
-                          onClick={() => updateQty(idx, 1)}
-                          className="size-6 rounded-md bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer select-none active:scale-95"
-                          title="Increase quantity"
+                          onClick={() => handleOpenSizePickerForCart(item, idx)}
+                          className="w-full flex flex-wrap items-center gap-1 pt-0.5 text-left cursor-pointer group/pills"
+                          title="Click to edit size breakdown"
                         >
-                          <Plus className="size-3" />
+                          {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
+                            <span
+                              key={sz}
+                              className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[10px] font-semibold group-hover/pills:border-blue-400"
+                            >
+                              {sz}:{item.sizeBreakdown![sz]}
+                            </span>
+                          ))}
                         </button>
+                      )}
+                    </div>
+
+                    {/* Row 3: Compact Quantity Stepper & Action Controls + Right-Aligned Line Total */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-zinc-800">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {/* Quantity Stepper */}
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => updateQty(idx, -1)}
+                            className="size-6 rounded-md bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer select-none active:scale-95"
+                            title="Decrease quantity"
+                          >
+                            <Minus className="size-3" />
+                          </button>
+
+                          {editingQtyIndex === idx ? (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              autoFocus
+                              value={tempQtyInput}
+                              onChange={(e) => {
+                                const val = e.target.value.replace(/[^0-9.]/g, '');
+                                const parts = val.split('.');
+                                const cleanVal = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : val;
+                                setTempQtyInput(cleanVal);
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              onBlur={() => handleApplyDirectQty(idx)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyDirectQty(idx);
+                                } else if (e.key === 'Escape') {
+                                  setEditingQtyIndex(null);
+                                }
+                              }}
+                              className="w-10 h-6 text-center font-mono text-xs font-bold bg-white dark:bg-zinc-900 border border-emerald-500 rounded text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingQtyIndex(idx);
+                                setTempQtyInput(String(item.quantity));
+                              }}
+                              className="min-w-7 h-6 px-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/60 font-mono text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center justify-center cursor-pointer transition-colors border border-transparent hover:border-emerald-300 dark:hover:border-emerald-700 select-none"
+                              title="Click to type quantity directly"
+                            >
+                              {item.quantity}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => updateQty(idx, 1)}
+                            className="size-6 rounded-md bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer select-none active:scale-95"
+                            title="Increase quantity"
+                          >
+                            <Plus className="size-3" />
+                          </button>
+                        </div>
 
                         {/* Size / Pack Matrix Picker Icon Button */}
                         <button
@@ -3726,44 +3738,44 @@ export const QuickInvoicePage: React.FC = () => {
                             <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400" />
                           )}
                         </button>
-                      </div>
 
-                      {/* Return Toggle Button */}
-                      <button
-                        type="button"
-                        onClick={() => toggleItemReturn(idx)}
-                        className={`h-6 px-1.5 rounded-md flex items-center gap-0.5 text-[9.5px] font-bold transition-all cursor-pointer select-none shrink-0 ${
-                          item.isReturn
-                            ? 'bg-rose-600 text-white shadow-2xs'
-                            : 'bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 hover:text-slate-900 dark:text-zinc-400'
-                        }`}
-                        title={item.isReturn ? 'Item marked as Return (click to switch to Sale)' : 'Toggle as Return item'}
-                      >
-                        <RotateCcw className="size-2.5" />
-                        <span>{item.isReturn ? 'Return' : 'Ret'}</span>
-                      </button>
-
-                      {/* Small Minimal "Add Discount" Icon Button (only for sales) */}
-                      {!item.isReturn && (
+                        {/* Return Toggle Button */}
                         <button
                           type="button"
-                          onClick={() => toggleItemDiscount(idx)}
-                          className={`size-6 rounded-md flex items-center justify-center transition-all cursor-pointer select-none shrink-0 ${
-                            item.discount && item.discount > 0
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-bold border border-emerald-300 dark:border-emerald-700 shadow-2xs'
-                              : item.showDiscount
-                              ? 'bg-slate-200 text-slate-800 dark:bg-zinc-700 dark:text-zinc-200'
-                              : 'text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-zinc-800'
+                          onClick={() => toggleItemReturn(idx)}
+                          className={`h-6 px-1.5 rounded-md flex items-center gap-0.5 text-[10px] font-bold transition-all cursor-pointer select-none shrink-0 ${
+                            item.isReturn
+                              ? 'bg-rose-600 text-white shadow-2xs'
+                              : 'bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 hover:text-slate-900 dark:text-zinc-300'
                           }`}
-                          title={item.showDiscount ? "Hide discount input" : "Add / Edit item discount"}
+                          title={item.isReturn ? 'Item marked as Return (click to switch to Sale)' : 'Toggle as Return item'}
                         >
-                          <Percent className="size-3" />
+                          <RotateCcw className="size-2.5" />
+                          <span>{item.isReturn ? 'Return' : 'Ret'}</span>
                         </button>
-                      )}
 
-                      {/* Line Total & Remove button */}
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className={`font-mono font-bold text-xs text-right min-w-[55px] ${
+                        {/* Item Discount Toggle Button (only for sales) */}
+                        {!item.isReturn && (
+                          <button
+                            type="button"
+                            onClick={() => toggleItemDiscount(idx)}
+                            className={`size-6 rounded-md flex items-center justify-center transition-all cursor-pointer select-none shrink-0 ${
+                              item.discount && item.discount > 0
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-bold border border-emerald-300 dark:border-emerald-700 shadow-2xs'
+                                : item.showDiscount
+                                ? 'bg-slate-200 text-slate-800 dark:bg-zinc-700 dark:text-zinc-200'
+                                : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-zinc-700'
+                            }`}
+                            title={item.showDiscount ? "Hide discount input" : "Add / Edit item discount"}
+                          >
+                            <Percent className="size-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Right-Aligned Line Total */}
+                      <div className="shrink-0 text-right">
+                        <span className={`font-mono font-bold text-sm tabular-nums whitespace-nowrap ${
                           item.isReturn ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
                         }`}>
                           {item.isReturn
@@ -3771,14 +3783,6 @@ export const QuickInvoicePage: React.FC = () => {
                             : `Rs. ${Math.max(0, (item.unitPrice * item.quantity) - (item.discount || 0)).toLocaleString()}`
                           }
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => removeFromCart(idx)}
-                          className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-rose-500 p-1 rounded-md transition-all cursor-pointer flex items-center justify-center"
-                          title="Remove item"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
                       </div>
                     </div>
 

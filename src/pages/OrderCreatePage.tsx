@@ -1975,94 +1975,101 @@ export const OrderCreatePage: React.FC = () => {
           const renderCartItem = (item: OrderCartItem, idx: number) => (
             <div
               key={`${item.variantId}_${idx}`}
-              className={`py-2 px-2.5 rounded-xl border transition-colors flex flex-col gap-1.5 ${
+              className={`p-2.5 rounded-xl border transition-colors flex flex-col space-y-1.5 ${
                 item.isReturn
                   ? 'bg-rose-50/80 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60'
-                  : 'border-slate-100 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-zinc-900/40 hover:bg-slate-100/60 dark:hover:bg-zinc-800/40'
+                  : 'border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-slate-300 dark:hover:border-zinc-700'
               }`}
             >
-              {/* Row 1: Product Name, Variant Details, Unit Price & Delete */}
+              {/* Row 1: Full-Width Product Name (unclipped) & Compact Remove Button */}
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <h5 className="font-bold text-xs text-slate-900 dark:text-white leading-tight break-words">
-                      {item.productName}
-                    </h5>
-                    {item.isReturn && (
-                      <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-rose-500 text-rose-600 bg-rose-100/60 dark:bg-rose-950/60 font-bold shrink-0">
-                        RETURN
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="flex items-center flex-wrap gap-1.5">
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-200/70 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
-                      {item.size} · {item.color}
-                    </span>
-                    {editingPriceIndex === idx ? (
-                      <div className="inline-flex items-center gap-1">
-                        <span className="text-[10px]">Rs.</span>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          autoFocus
-                          value={tempPriceInput}
-                          onChange={(e) => setTempPriceInput(e.target.value)}
-                          onFocus={(e) => e.target.select()}
-                          onBlur={() => handleApplyDirectPrice(idx)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleApplyDirectPrice(idx);
-                            else if (e.key === 'Escape') setEditingPriceIndex(null);
-                          }}
-                          className="w-16 h-5 px-1 text-xs font-mono font-bold rounded border border-indigo-500 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPriceIndex(idx);
-                          setTempPriceInput(String(item.unitPrice));
-                        }}
-                        className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono hover:underline flex items-center gap-0.5 cursor-pointer"
-                        title="Click to edit unit price"
-                      >
-                        <span>@ Rs. {item.unitPrice.toLocaleString()}</span>
-                        <Pencil className="size-2 text-slate-400" />
-                      </button>
-                    )}
-                  </div>
-                  {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSizePickerForCart(item, idx)}
-                      className="flex flex-wrap gap-1 pt-0.5 text-left cursor-pointer"
-                      title="Tap to edit size breakdown"
-                    >
-                      {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
-                        <span
-                          key={sz}
-                          className="px-1.5 py-0 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[10px] font-semibold"
-                        >
-                          {sz}:{item.sizeBreakdown![sz]}
-                        </span>
-                      ))}
-                    </button>
+                <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+                  <h5 className="font-semibold text-[13px] leading-snug text-slate-900 dark:text-white whitespace-normal break-words">
+                    {item.productName}
+                  </h5>
+                  {item.isReturn && (
+                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-rose-500 text-rose-600 bg-rose-100/60 dark:bg-rose-950/60 font-bold shrink-0">
+                      RETURN
+                    </Badge>
                   )}
                 </div>
-
                 <button
                   type="button"
                   onClick={() => removeFromCart(idx)}
-                  className="text-slate-400 hover:text-rose-500 dark:text-zinc-500 dark:hover:text-rose-400 p-1 rounded-lg transition-colors cursor-pointer shrink-0 -mt-0.5 -mr-0.5"
+                  className="text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:text-zinc-500 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 p-1 rounded-md transition-colors cursor-pointer shrink-0 -mt-0.5 -mr-0.5"
                   title="Remove item"
                 >
-                  <Trash2 className="size-4" />
+                  <Trash2 className="size-3.5" />
                 </button>
               </div>
 
-              {/* Row 2: Quantity Stepper, Item Discount Toggle Button & Line Total */}
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-zinc-800/40">
+              {/* Row 2: Full-Width Variant Metadata, Editable Unit Price & Horizontal Size Chips */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                    Size: {item.size || 'FREE'} | Color: {item.color || 'Default'}
+                  </span>
+                  {editingPriceIndex === idx ? (
+                    <div className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-600 dark:text-zinc-300">
+                      <span>Rs.</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        autoFocus
+                        value={tempPriceInput}
+                        onChange={(e) => setTempPriceInput(e.target.value)}
+                        onFocus={(e) => e.target.select()}
+                        onBlur={() => handleApplyDirectPrice(idx)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleApplyDirectPrice(idx);
+                          else if (e.key === 'Escape') setEditingPriceIndex(null);
+                        }}
+                        className="w-16 h-5 px-1 text-xs font-mono font-bold rounded border border-indigo-500 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPriceIndex(idx);
+                        setTempPriceInput(String(item.unitPrice));
+                      }}
+                      className="text-[11px] text-slate-600 dark:text-zinc-300 font-mono hover:underline flex items-center gap-0.5 cursor-pointer"
+                      title="Click to edit unit price"
+                    >
+                      <span>@ Rs. {item.unitPrice.toLocaleString()}</span>
+                      <Pencil className="size-2.5 text-slate-400" />
+                    </button>
+                  )}
+                  {!item.isReturn && Number(item.discount || 0) > 0 && (
+                    <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono">
+                      (-Rs. {Number(item.discount).toLocaleString()})
+                    </span>
+                  )}
+                </div>
+
+                {item.sizeBreakdown && Object.keys(item.sizeBreakdown).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSizePickerForCart(item, idx)}
+                    className="w-full flex flex-wrap items-center gap-1 pt-0.5 text-left cursor-pointer"
+                    title="Tap to edit size breakdown"
+                  >
+                    {sortSizeLabels(Object.keys(item.sizeBreakdown)).map((sz) => (
+                      <span
+                        key={sz}
+                        className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 font-mono text-[10px] font-semibold"
+                      >
+                        {sz}:{item.sizeBreakdown![sz]}
+                      </span>
+                    ))}
+                  </button>
+                )}
+              </div>
+
+              {/* Row 3: Quantity Stepper, Action Controls & Right-Aligned Line Total */}
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-zinc-800">
                 {/* Stepper with click-to-edit inline numerical input */}
                 <div className="flex items-center gap-1 shrink-0">
                   <button
